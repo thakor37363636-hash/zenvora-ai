@@ -1,0 +1,538 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Outfit', 'Noto Sans Gujarati', 'Noto Sans Devanagari', sans-serif;
+    --font-sans: 'Plus Jakarta Sans', 'Noto Sans Gujarati', 'Noto Sans Devanagari', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --zenvora-bg: #030606;
+    --zenvora-surface: rgba(8, 16, 17, 0.84);
+    --zenvora-surface-deep: rgba(4, 9, 10, 0.92);
+    --zenvora-emerald: #10B981;
+    --zenvora-blue: #38BDF8;
+    --zenvora-purple: #A855F7;
+  }
+
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--zenvora-bg);
+    color: #ECFDF5;
+    -webkit-tap-highlight-color: transparent;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: var(--zenvora-bg);
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-safe {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Slow GPU-composited Ambient Aurora Drift */
+@keyframes zenvoraAuraFloat {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(2%, -1.5%, 0) scale(1.04);
+    opacity: 0.96;
+  }
+}
+
+/* Futuristic 3D Ambient Mesh Backdrops (pointer-events-none, behind content) */
+.zenvora-ambient-bg {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 420ms ease;
+  background:
+    radial-gradient(64% 52% at 14% 8%, rgba(16, 185, 129, 0.16) 0%, transparent 65%),
+    radial-gradient(54% 46% at 86% 12%, rgba(56, 189, 248, 0.14) 0%, transparent 62%),
+    radial-gradient(50% 45% at 72% 88%, rgba(168, 85, 247, 0.14) 0%, transparent 65%),
+    linear-gradient(180deg, #030607 0%, #050B0B 52%, #04070D 100%);
+}
+
+/* Home Screen Emerald Green & Obsidian Black Ambient */
+.zenvora-ambient-emerald {
+  background:
+    radial-gradient(68% 54% at 18% 10%, rgba(16, 185, 129, 0.2) 0%, transparent 64%),
+    radial-gradient(50% 44% at 85% 22%, rgba(5, 150, 105, 0.14) 0%, transparent 62%),
+    radial-gradient(54% 46% at 50% 92%, rgba(16, 185, 129, 0.1) 0%, transparent 65%),
+    linear-gradient(180deg, #020404 0%, #040A08 55%, #020504 100%);
+}
+
+/* Chat Screen Midnight Blue-Purple 3D Ambient */
+.zenvora-ambient-chat {
+  background:
+    radial-gradient(64% 52% at 18% 12%, rgba(56, 189, 248, 0.18) 0%, transparent 64%),
+    radial-gradient(58% 48% at 84% 16%, rgba(168, 85, 247, 0.2) 0%, transparent 62%),
+    radial-gradient(54% 48% at 54% 90%, rgba(99, 102, 241, 0.16) 0%, transparent 65%),
+    linear-gradient(180deg, #030510 0%, #05081B 52%, #070516 100%);
+}
+
+/* Animated Floating Light Orb Layer (composited only) */
+.zenvora-aura-drift {
+  position: fixed;
+  inset: -6%;
+  pointer-events: none;
+  z-index: 0;
+  will-change: transform, opacity;
+  animation: zenvoraAuraFloat 16s ease-in-out infinite;
+}
+
+.zenvora-aura-drift-emerald {
+  background:
+    radial-gradient(36% 32% at 72% 24%, rgba(16, 185, 129, 0.14) 0%, transparent 70%),
+    radial-gradient(34% 30% at 24% 72%, rgba(52, 211, 153, 0.09) 0%, transparent 70%);
+}
+
+.zenvora-aura-drift-chat {
+  background:
+    radial-gradient(38% 34% at 74% 26%, rgba(168, 85, 247, 0.18) 0%, transparent 70%),
+    radial-gradient(36% 32% at 26% 72%, rgba(56, 189, 248, 0.15) 0%, transparent 70%);
+}
+
+/* Subtle geometric perspective grid horizon */
+.zenvora-holo-grid {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.24;
+  background-image:
+    linear-gradient(to right, rgba(16, 185, 129, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.07) 1px, transparent 1px);
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 84% 64% at 50% 18%, #000 12%, transparent 82%);
+}
+
+.zenvora-holo-grid-chat {
+  opacity: 0.24;
+  background-image:
+    linear-gradient(to right, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(168, 85, 247, 0.09) 1px, transparent 1px);
+}
+
+/* Holographic Glassmorphic Panel (avoid applying over WebGL canvas container itself) */
+.zenvora-holo-panel {
+  background: linear-gradient(
+    148deg,
+    rgba(9, 21, 18, 0.88) 0%,
+    rgba(5, 13, 13, 0.88) 56%,
+    rgba(8, 16, 15, 0.9) 100%
+  );
+  border: 1px solid rgba(16, 185, 129, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(52, 211, 153, 0.22),
+    inset 0 -1px 0 rgba(16, 185, 129, 0.1),
+    0 22px 46px -24px rgba(0, 0, 0, 0.92),
+    0 0 28px -18px rgba(16, 185, 129, 0.24);
+}
+
+.zenvora-holo-panel-subtle {
+  background: linear-gradient(
+    160deg,
+    rgba(7, 15, 14, 0.9) 0%,
+    rgba(4, 9, 10, 0.94) 100%
+  );
+  border: 1px solid rgba(16, 185, 129, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(52, 211, 153, 0.14),
+    0 16px 34px -22px rgba(0, 0, 0, 0.9);
+}
+
+/* Premium Blue-Purple 3D Chat Glass Surfaces */
+.zenvora-chat-panel {
+  background: linear-gradient(
+    148deg,
+    rgba(13, 21, 52, 0.86) 0%,
+    rgba(9, 13, 35, 0.9) 55%,
+    rgba(24, 13, 46, 0.88) 100%
+  );
+  border: 1px solid rgba(99, 102, 241, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.24),
+    inset 0 -1px 0 rgba(168, 85, 247, 0.16),
+    0 22px 48px -24px rgba(2, 6, 23, 0.94),
+    0 0 32px -18px rgba(99, 102, 241, 0.32);
+}
+
+.zenvora-chat-panel-subtle {
+  background: linear-gradient(
+    158deg,
+    rgba(11, 18, 44, 0.9) 0%,
+    rgba(12, 11, 34, 0.92) 56%,
+    rgba(20, 11, 38, 0.9) 100%
+  );
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(56, 189, 248, 0.2),
+    inset 0 -1px 0 rgba(168, 85, 247, 0.12),
+    0 18px 38px -22px rgba(2, 4, 18, 0.92),
+    0 0 26px -18px rgba(168, 85, 247, 0.26);
+}
+
+.zenvora-chat-bubble-user {
+  background: linear-gradient(
+    142deg,
+    rgba(14, 58, 108, 0.72) 0%,
+    rgba(49, 46, 129, 0.74) 55%,
+    rgba(88, 28, 135, 0.68) 100%
+  );
+  border: 1px solid rgba(56, 189, 248, 0.44);
+  box-shadow:
+    inset 0 1px 0 rgba(125, 211, 252, 0.34),
+    inset 0 -1px 0 rgba(192, 132, 252, 0.2),
+    0 16px 36px -20px rgba(56, 189, 248, 0.36),
+    0 10px 24px -18px rgba(168, 85, 247, 0.3);
+}
+
+/* ============================================================================
+   Genuine 3D Layered Glass Card System (Desktop Mouse + Android Touch Tilt)
+   CSS variables (--tilt-x, --tilt-y, --glow-x, --glow-y, --card-scale,
+   --card-glow, --card-border-glow) are driven via rAF on GlassCard3D refs.
+   ============================================================================ */
+.zenvora-glass-3d {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --card-scale: 1;
+  --card-lift: 0px;
+  --glow-x: 50%;
+  --glow-y: 18%;
+  --card-glow: rgba(16, 185, 129, 0.32);
+  --card-border-glow: rgba(16, 185, 129, 0.32);
+  position: relative;
+  overflow: hidden;
+  touch-action: pan-y;
+  transform-style: flat;
+  transform: perspective(920px)
+    translate3d(0, var(--card-lift), 0)
+    rotateX(var(--tilt-x))
+    rotateY(var(--tilt-y))
+    scale(var(--card-scale));
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 240ms ease,
+    box-shadow 260ms ease;
+  will-change: transform;
+  border-width: 1px;
+  border-style: solid;
+  border-color: var(--card-border-glow);
+}
+
+.zenvora-glass-3d[data-interactive='true'] {
+  cursor: pointer;
+}
+
+.zenvora-glass-3d > * {
+  position: relative;
+  z-index: 2;
+}
+
+/* Inner glass specular bevel + pointer/touch-reactive spotlight */
+.zenvora-glass-3d::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  background:
+    radial-gradient(
+      240px circle at var(--glow-x) var(--glow-y),
+      var(--card-glow) 0%,
+      transparent 72%
+    ),
+    linear-gradient(
+      165deg,
+      rgba(255, 255, 255, 0.08) 0%,
+      rgba(255, 255, 255, 0.015) 36%,
+      transparent 68%
+    );
+  opacity: 0.72;
+  transition: opacity 220ms ease;
+}
+
+/* Soft beveled upper edge sheen */
+.zenvora-glass-3d::after {
+  content: '';
+  position: absolute;
+  inset: 1px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 1;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 -10px 24px -18px var(--card-glow);
+}
+
+.zenvora-glass-emerald {
+  background: linear-gradient(
+    152deg,
+    rgba(9, 22, 18, 0.9) 0%,
+    rgba(5, 12, 11, 0.92) 52%,
+    rgba(3, 8, 7, 0.95) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(52, 211, 153, 0.2),
+    0 18px 38px -22px rgba(0, 0, 0, 0.94),
+    0 8px 24px -18px var(--card-glow);
+}
+
+.zenvora-glass-bluepurple {
+  background: linear-gradient(
+    152deg,
+    rgba(13, 21, 50, 0.9) 0%,
+    rgba(10, 14, 38, 0.92) 52%,
+    rgba(22, 11, 44, 0.92) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(125, 211, 252, 0.24),
+    0 18px 40px -22px rgba(2, 5, 22, 0.95),
+    0 8px 26px -18px var(--card-glow);
+}
+
+.zenvora-glass-prism {
+  background: linear-gradient(
+    155deg,
+    rgba(10, 20, 19, 0.9) 0%,
+    rgba(6, 11, 15, 0.93) 56%,
+    rgba(9, 11, 20, 0.94) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 18px 40px -22px rgba(0, 0, 0, 0.95),
+    0 10px 26px -18px var(--card-glow);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .zenvora-glass-3d[data-interactive='true']:hover {
+    --card-lift: -3px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.24),
+      0 24px 44px -20px rgba(0, 0, 0, 0.95),
+      0 12px 30px -14px var(--card-glow);
+  }
+
+  .zenvora-glass-3d[data-interactive='true']:hover::before {
+    opacity: 1;
+  }
+}
+
+.zenvora-glass-3d[data-interactive='true'][data-pressed='true'],
+.zenvora-glass-3d[data-interactive='true']:active {
+  --card-scale: 0.986;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 10px 26px -14px var(--card-glow);
+}
+
+.zenvora-glass-3d[data-active='true'] {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    0 18px 36px -18px rgba(0, 0, 0, 0.92),
+    0 0 28px -10px var(--card-glow);
+}
+
+/* Legacy Lightweight 3D Card Tilt & Specular Sheen */
+.zenvora-3d-card {
+  position: relative;
+  touch-action: pan-y;
+  transform: perspective(900px) translateZ(0);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease,
+    box-shadow 220ms ease;
+  will-change: transform;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .zenvora-3d-card:hover {
+    transform: perspective(900px) translateY(-3px) rotateX(1.2deg);
+    border-color: rgba(16, 185, 129, 0.45);
+    box-shadow:
+      inset 0 1px 0 rgba(16, 185, 129, 0.28),
+      0 20px 36px -22px rgba(16, 185, 129, 0.32),
+      0 10px 24px -18px rgba(56, 189, 248, 0.22);
+  }
+}
+
+.zenvora-3d-card:active {
+  transform: perspective(900px) translateY(0px) scale(0.988);
+}
+
+/* Active Progress Shimmer (only rendered during active loading/running states) */
+@keyframes zenvoraShimmerSlide {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(220%);
+  }
+}
+
+.zenvora-progress-shimmer {
+  position: relative;
+  overflow: hidden;
+}
+
+.zenvora-progress-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(16, 185, 129, 0.45) 35%,
+    rgba(56, 189, 248, 0.55) 65%,
+    rgba(168, 85, 247, 0.4) 85%,
+    transparent 100%
+  );
+  animation: zenvoraShimmerSlide 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+/* Active Voice Waveform Animation (only active when listening or speaking) */
+@keyframes zenvoraVoiceWave {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.zenvora-voice-bar {
+  transform-origin: center;
+  animation: zenvoraVoiceWave 0.72s ease-in-out infinite;
+}
+
+/* Orbital Loading Spinner Ring */
+@keyframes zenvoraOrbitSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+.zenvora-orbit-spin {
+  animation: zenvoraOrbitSpin 2.2s linear infinite;
+}
+
+/* Prose styling for Gemini Markdown output */
+.vishwa-prose {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  color: #E2E8F0;
+  word-break: break-word;
+}
+
+.vishwa-prose h1,
+.vishwa-prose h2,
+.vishwa-prose h3 {
+  font-family: var(--font-display);
+  color: #F8FAFC;
+  font-weight: 600;
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+  line-height: 1.3;
+}
+
+.vishwa-prose h1 { font-size: 1.25rem; }
+.vishwa-prose h2 { font-size: 1.1rem; }
+.vishwa-prose h3 { font-size: 1rem; }
+
+.vishwa-prose p {
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+}
+
+.vishwa-prose p:first-child {
+  margin-top: 0;
+}
+
+.vishwa-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.vishwa-prose ul,
+.vishwa-prose ol {
+  margin: 0.55em 0;
+  padding-left: 1.35em;
+}
+
+.vishwa-prose ul { list-style-type: disc; }
+.vishwa-prose ol { list-style-type: decimal; }
+
+.vishwa-prose li {
+  margin: 0.25em 0;
+}
+
+.vishwa-prose strong {
+  color: #F8FAFC;
+  font-weight: 600;
+}
+
+.vishwa-prose a {
+  color: #38BDF8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.vishwa-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 0.875rem;
+}
+
+.vishwa-prose th,
+.vishwa-prose td {
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  padding: 0.45rem 0.65rem;
+  text-align: left;
+}
+
+.vishwa-prose th {
+  background: rgba(56, 189, 248, 0.08);
+  color: #F1F5F9;
+  font-weight: 600;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zenvora-aura-drift {
+    animation: none !important;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

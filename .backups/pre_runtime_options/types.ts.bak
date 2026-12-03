@@ -1,0 +1,404 @@
+export type LanguageCode = 'en' | 'hi' | 'gu';
+
+export type AgentId =
+  | 'master'
+  | 'research'
+  | 'browser'
+  | 'coding'
+  | 'memory'
+  | 'verification'
+  | 'solver';
+
+export type SpecialistAgentId = Exclude<AgentId, 'master'>;
+
+export type TaskStepStatus = 'pending' | 'in_progress' | 'completed' | 'failed';
+
+export type TaskPlanStatus = 'planned' | 'in_progress' | 'completed' | 'failed';
+
+export type MemoryCategory = 'preference' | 'fact' | 'project' | 'instruction';
+
+export type WebResearchProviderId =
+  | 'wikipedia'
+  | 'google-news-rss'
+  | 'duckduckgo-ia'
+  | 'hacker-news'
+  | 'direct-url';
+
+export type WebSourceFetchStatus =
+  | 'fetched'
+  | 'snippet_only'
+  | 'unavailable'
+  | 'timeout'
+  | 'rate_limited'
+  | 'error';
+
+export interface WebResearchSource {
+  id: string;
+  title: string;
+  url: string;
+  domain: string;
+  provider: WebResearchProviderId;
+  snippet: string;
+  extractedContent?: string;
+  publishedAt?: string | null;
+  retrievedAt: string;
+  fetchStatus: WebSourceFetchStatus;
+  httpStatus?: number;
+  error?: string;
+}
+
+export interface WebSearchProviderReport {
+  provider: WebResearchProviderId;
+  ok: boolean;
+  resultCount: number;
+  latencyMs: number;
+  httpStatus?: number;
+  rateLimited?: boolean;
+  timedOut?: boolean;
+  error?: string;
+}
+
+export interface WebResearchSummaryMeta {
+  query: string;
+  retrievedAt: string;
+  totalFound: number;
+  fetchedPagesCount: number;
+  failedPagesCount: number;
+  providersTried: WebSearchProviderReport[];
+  warnings: string[];
+  ok: boolean;
+  failureReason?: string;
+}
+
+export interface WebResearchReport extends WebResearchSummaryMeta {
+  language: LanguageCode;
+  sources: WebResearchSource[];
+}
+
+export type BrowserActionType =
+  | 'open_url'
+  | 'navigate'
+  | 'follow_link'
+  | 'click'
+  | 'scroll'
+  | 'fill'
+  | 'submit'
+  | 'extract'
+  | 'screenshot';
+
+export type BrowserActionStatus =
+  | 'completed'
+  | 'blocked'
+  | 'waiting_for_approval'
+  | 'failed'
+  | 'cancelled';
+
+export interface BrowserElementCandidate {
+  tag: string;
+  role?: string;
+  text: string;
+  href?: string;
+  selectorHint: string;
+  isSensitive?: boolean;
+}
+
+export interface BrowserScreenshot {
+  id: string;
+  url: string;
+  title: string;
+  dataUrl: string;
+  redactedFields: number;
+  capturedAt: string;
+}
+
+export interface BrowserSecurityEvent {
+  id: string;
+  type:
+    | 'ssrf_blocked'
+    | 'domain_blocked'
+    | 'download_blocked'
+    | 'secret_redacted'
+    | 'protection_detected'
+    | 'approval_required';
+  detail: string;
+  url?: string;
+  timestamp: string;
+}
+
+export interface BrowserActionLog {
+  id: string;
+  step: number;
+  type: BrowserActionType;
+  target: string;
+  status: BrowserActionStatus;
+  summary: string;
+  url?: string;
+  title?: string;
+  requiresApproval?: boolean;
+  approvalReason?: string;
+  approved?: boolean;
+  timestamp: string;
+  durationMs: number;
+  error?: string;
+}
+
+export interface BrowserSessionInfo {
+  sessionId: string;
+  workspaceId: string;
+  currentUrl?: string;
+  pageTitle?: string;
+  allowedDomains?: string[];
+  active: boolean;
+  createdAt: string;
+  lastActiveAt: string;
+  closedAt?: string;
+}
+
+export interface BrowserRunReport {
+  ok: boolean;
+  blocked?: boolean;
+  requiresApproval?: boolean;
+  approvalAction?: {
+    actionType: BrowserActionType;
+    target: string;
+    value?: string;
+    reason: string;
+  };
+  language: LanguageCode;
+  session: BrowserSessionInfo;
+  currentUrl?: string;
+  pageTitle?: string;
+  extractedText?: string;
+  elements?: BrowserElementCandidate[];
+  actions: BrowserActionLog[];
+  screenshots: BrowserScreenshot[];
+  securityEvents: BrowserSecurityEvent[];
+  sources: WebResearchSource[];
+  warnings: string[];
+  failureReason?: string;
+}
+
+export type AutonomousTaskStatus =
+  | 'pending'
+  | 'planning'
+  | 'running'
+  | 'waiting_for_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+export type ApprovalDecisionStatus = 'pending' | 'approved' | 'rejected';
+
+export interface TaskApprovalRequest {
+  id: string;
+  taskId: string;
+  stepId: string;
+  actionType: BrowserActionType | 'sensitive_action';
+  target: string;
+  reason: string;
+  payloadSummary?: string;
+  status: ApprovalDecisionStatus;
+  requestedAt: string;
+  decidedAt?: string;
+  decidedBy?: string;
+}
+
+export interface AutonomousTaskStep {
+  id: string;
+  stepNumber: number;
+  agent: SpecialistAgentId;
+  module: 'eyes' | 'brain' | 'hands' | 'memory' | 'verifier';
+  title: string;
+  action: string;
+  status: AutonomousTaskStatus;
+  requiresApproval?: boolean;
+  result?: string;
+  error?: string;
+  retries?: number;
+  durationMs?: number;
+  browserActions?: BrowserActionLog[];
+  sources?: WebResearchSource[];
+  verification?: VerificationResult;
+}
+
+export interface TaskAuditEntry {
+  timestamp: string;
+  event: string;
+  detail: string;
+}
+
+export interface AutonomousTask {
+  task_id: string;
+  user_id: string;
+  instruction: string;
+  language: LanguageCode;
+  agent: AgentId;
+  execution_steps: AutonomousTaskStep[];
+  status: AutonomousTaskStatus;
+  currentStep: number;
+  result?: string;
+  error?: string;
+  browserActions: BrowserActionLog[];
+  screenshots: BrowserScreenshot[];
+  approvals: TaskApprovalRequest[];
+  sources: WebResearchSource[];
+  verification?: VerificationResult;
+  auditLog: TaskAuditEntry[];
+  created_at: string;
+  updated_at: string;
+  completed_at?: string;
+}
+
+export interface VerificationResult {
+  passed: boolean;
+  verdict: 'PASS' | 'FAIL';
+  summary: string;
+  checkedItems: string[];
+  failures: string[];
+  recommendations: string[];
+  verifiedUrls?: string[];
+  unverifiedUrls?: string[];
+  sourceAuditStatus?: 'verified' | 'partial' | 'unverified' | 'not_applicable';
+}
+
+export interface TaskPlanStep {
+  id: string;
+  stepNumber: number;
+  title: string;
+  agent: SpecialistAgentId;
+  action: string;
+  rationale: string;
+  status: TaskStepStatus;
+  output?: string;
+  durationMs?: number;
+  verification?: VerificationResult;
+  sources?: WebResearchSource[];
+  researchSummary?: WebResearchSummaryMeta;
+  browserActions?: BrowserActionLog[];
+}
+
+export interface TaskPlan {
+  id: string;
+  conversationId: string;
+  goal: string;
+  language: LanguageCode;
+  complexity: 'low' | 'medium' | 'high';
+  status: TaskPlanStatus;
+  steps: TaskPlanStep[];
+  synthesis?: string;
+  verificationPassed?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  conversationId: string;
+  role: 'user' | 'assistant';
+  content: string;
+  agentId: AgentId;
+  language: LanguageCode;
+  taskPlan?: TaskPlan | null;
+  latencyMs?: number;
+  model?: string;
+  createdAt: string;
+}
+
+export interface Conversation {
+  id: string;
+  title: string;
+  language: LanguageCode;
+  activeAgent: AgentId;
+  messageCount?: number;
+  lastMessagePreview?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MemoryEntry {
+  id: string;
+  userId?: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  language: LanguageCode;
+  sourceConversationId?: string | null;
+  importance: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AgentRun {
+  id: string;
+  agentId: AgentId;
+  conversationId?: string | null;
+  taskPlanId?: string | null;
+  prompt: string;
+  output: string;
+  language: LanguageCode;
+  status: 'completed' | 'failed';
+  durationMs: number;
+  verification?: VerificationResult;
+  sources?: WebResearchSource[];
+  researchSummary?: WebResearchSummaryMeta;
+  browserActions?: BrowserActionLog[];
+  screenshots?: BrowserScreenshot[];
+  createdAt: string;
+}
+
+export interface GeminiTestResult {
+  ok: boolean;
+  model: string;
+  reply?: string;
+  latencyMs: number;
+  error?: string;
+  rawError?: string;
+  code?: string;
+  httpStatus?: number;
+  retryAfterSeconds?: number;
+  retriesAttempted?: number;
+}
+
+export interface SystemHealth {
+  ok: boolean;
+  database: {
+    engine: string;
+    connected: boolean;
+    conversations: number;
+    messages: number;
+    taskPlans: number;
+    memories: number;
+    agentRuns: number;
+    autonomousTasks?: number;
+  };
+  gemini: {
+    configured: boolean;
+    model: string;
+    fallbackModel?: string;
+  };
+  auth?: {
+    firebaseTokenVerification: boolean;
+    mode: 'firebase' | 'guest';
+    verifiedUid: string | null;
+    projectId: string;
+  };
+  timestamp: string;
+}
+
+export interface MemoryPersistenceResponse {
+  memory: MemoryEntry;
+  confirmed: boolean;
+  readBackVerified: boolean;
+  storage: 'sqlite';
+  workspaceId: string;
+}
+
+export interface MemoryReadBackReport {
+  ok: boolean;
+  memoryId: string;
+  workspaceId: string;
+  latencyMs: number;
+  verifiedAt: string;
+  title?: string;
+  error?: string;
+}

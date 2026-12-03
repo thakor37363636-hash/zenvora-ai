@@ -1,0 +1,891 @@
+import {
+  createAutonomousTask,
+  createMemory,
+  createTaskApproval,
+  decideTaskApproval,
+  getAutonomousTask,
+  listAutonomousTasks,
+  listMemories,
+  updateAutonomousTask,
+} from './db.ts';
+import type { BrowserDriver, BrowserInstructionStep, BrowserMissionRunner } from './browserAgent.ts';
+import {
+  buildDeterministicSourceVerification,
+  formatGeminiError,
+  generateMasterBrainPlan,
+  runSpecialistAgent,
+} from './gemini.ts';
+import { extractExplicitUrls, type LiveWebResearchRunner } from './webResearch.ts';
+import type {
+  AgentId,
+  AutonomousTask,
+  AutonomousTaskStatus,
+  AutonomousTaskStep,
+  BrowserActionLog,
+  BrowserScreenshot,
+  LanguageCode,
+  TaskAuditEntry,
+  VerificationResult,
+  WebResearchSource,
+} from '../shared/types.ts';
+
+export interface StartAutonomousTaskOptions {
+  userId: string;
+  instruction: string;
+  language?: LanguageCode;
+  agent?: AgentId;
+  browserActions?: BrowserInstructionStep[];
+  allowedDomains?: string[];
+  blockedDomains?: string[];
+  captureScreenshot?: boolean;
+  waitForCompletion?: boolean;
+  timeoutMs?: number;
+  maxStepRetries?: number;
+  learnFromHistory?: boolean;
+  allowLoopbackForTest?: boolean;
+  browserDriver?: BrowserDriver;
+  browserRunner?: BrowserMissionRunner;
+  webResearchRunner?: LiveWebResearchRunner;
+  synthesizeRunner?: (prompt: string, systemInstruction: string) => Promise<string>;
+}
+
+export interface TaskRuntimeConfig {
+  browserActions?: BrowserInstructionStep[];
+  allowedDomains?: string[];
+  blockedDomains?: string[];
+  captureScreenshot?: boolean;
+  approvedStepKeys: string[];
+  timeoutMs: number;
+  maxStepRetries: number;
+  learnFromHistory: boolean;
+  allowLoopbackForTest?: boolean;
+  browserDriver?: BrowserDriver;
+  browserRunner?: BrowserMissionRunner;
+  webResearchRunner?: LiveWebResearchRunner;
+  synthesizeRunner?: (prompt: string, systemInstruction: string) => Promise<string>;
+}
+
+const activeControllers = new Map<string, AbortController>();
+const runtimeConfigs = new Map<string, TaskRuntimeConfig>();
+const activeExecutions = new Map<string, Promise<AutonomousTask>>();
+
+function makeTaskId(prefix = 'task'): string {
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function appendAudit(
+  existing: TaskAuditEntry[],
+  event: string,
+  detail: string
+): TaskAuditEntry[] {
+  return [
+    ...existing,
+    {
+      timestamp: new Date().toISOString(),
+      event,
+      detail,
+    },
+  ].slice(-80);
+}
+
+function detectBrowserIntent(
+  instruction: string,
+  agent: AgentId,
+  browserActions?: BrowserInstructionStep[]
+): boolean {
+  if (agent === 'browser' || (browserActions && browserActions.length > 0)) return true;
+  if (extractExplicitUrls(instruction).length > 0) return true;
+  return /\b(open\s+(?:the\s+)?(?:site|website|page|url|link)|browse|navigate\s+to|click\s+(?:on|the)|fill\s+(?:in|the)|submit\s+(?:the\s+)?form|screenshot|extract\s+page)\b|વેબસાઇટ|બ્રાઉઝ|ખોલો|ક્લિક|वेबसाइट|ब्राउज़|खोलें|क्लिक/i.test(
+    instruction
+  );
+}
+
+function detectCodingIntent(instruction: string, agent: AgentId): boolean {
+  if (agent === 'coding') return true;
+  return /\b(code|typescript|javascript|python|sql|api|endpoint|bug|refactor|component|function)\b/i.test(
+    instruction
+  );
+}
+
+function detectResearchIntent(instruction: string, agent: AgentId): boolean {
+  if (agent === 'research') return true;
+  return /\b(research|search|latest|news|compare|verify\s+facts|find\s+out|overview)\b|શોધો|સંશોધન|खोज|अनुसंधान/i.test(
+    instruction
+  );
+}
+
+export async function buildStructuredTaskSteps(params: {
+  instruction: string;
+  language: LanguageCode;
+  agent: AgentId;
+  userId: string;
+  browserActions?: BrowserInstructionStep[];
+  useLlmPlanner?: boolean;
+}): Promise<AutonomousTaskStep[]> {
+  const { instruction, language, agent, browserActions } = params;
+  const wantsBrowser = detectBrowserIntent(instruction, agent, browserActions);
+  const wantsCoding = detectCodingIntent(instruction, agent);
+  const wantsResearch = detectResearchIntent(instruction, agent);
+
+  if (params.useLlmPlanner && !wantsBrowser) {
+    try {
+      const memories = listMemories(params.userId);
+      const plan = await generateMasterBrainPlan({
+        goal: instruction,
+        language,
+        conversationId: 'task_manager',
+        memories,
+      });
+      if (plan.steps.length > 0) {
+        return plan.steps.map((s) => ({
+          id: s.id,
+          stepNumber: s.stepNumber,
+          agent: s.agent,
+          module:
+            s.agent === 'memory'
+              ? 'memory'
+              : s.agent === 'verification'
+              ? 'verifier'
+              : s.agent === 'browser'
+              ? 'hands'
+              : s.agent === 'research'
+              ? 'eyes'
+              : 'brain',
+          title: s.title,
+          action: s.action,
+          status: 'pending' as const,
+          retries: 0,
+        }));
+      }
+    } catch {
+      // Deterministic task planner fallback ensures TaskManager operates even when Gemini is rate-limited
+    }
+  }
+
+  const stamp = Date.now();
+  const steps: AutonomousTaskStep[] = [];
+
+  steps.push({
+    id: `tstep_${stamp}_1`,
+    stepNumber: 1,
+    agent: 'memory',
+    module: 'memory',
+    title:
+      language === 'hi'
+        ? 'मेमोरी और संदर्भ लोड करें'
+        : language === 'gu'
+        ? 'મેમરી અને સંદર્ભ લોડ કરો'
+        : 'Load Persistent Memory Context',
+    action: `Retrieve relevant user preferences and past task history for: ${instruction}`,
+    status: 'pending',
+    retries: 0,
+  });
+
+  if (wantsBrowser) {
+    steps.push({
+      id: `tstep_${stamp}_2`,
+      stepNumber: 2,
+      agent: 'browser',
+      module: 'hands',
+      title:
+        language === 'hi'
+          ? 'सुरक्षित ब्राउज़र निष्पादन और सामग्री निष्कर्षण'
+          : language === 'gu'
+          ? 'સુરક્ષિત બ્રાઉઝર અમલ અને સામગ્રી નિષ્કર્ષણ'
+          : 'Secure Browser Navigation & Extraction',
+      action: instruction,
+      status: 'pending',
+      retries: 0,
+    });
+  } else if (wantsResearch) {
+    steps.push({
+      id: `tstep_${stamp}_2`,
+      stepNumber: 2,
+      agent: 'research',
+      module: 'eyes',
+      title:
+        language === 'hi'
+          ? 'लाइव वेब अनुसंधान'
+          : language === 'gu'
+          ? 'લાઇવ વેબ સંશોધન'
+          : 'Live Web Research Retrieval',
+      action: instruction,
+      status: 'pending',
+      retries: 0,
+    });
+  } else if (wantsCoding) {
+    steps.push({
+      id: `tstep_${stamp}_2`,
+      stepNumber: 2,
+      agent: 'coding',
+      module: 'brain',
+      title:
+        language === 'hi'
+          ? 'कोडिंग और आर्किटेक्चर समाधान'
+          : language === 'gu'
+          ? 'કોડિંગ અને આર્કિટેક્ચર ઉકેલ'
+          : 'Coding & Architecture Execution',
+      action: instruction,
+      status: 'pending',
+      retries: 0,
+    });
+  } else {
+    steps.push({
+      id: `tstep_${stamp}_2`,
+      stepNumber: 2,
+      agent: agent === 'master' ? 'solver' : agent,
+      module: 'brain',
+      title:
+        language === 'hi'
+          ? 'समस्या विश्लेषण और समाधान'
+          : language === 'gu'
+          ? 'સમસ્યા વિશ્લેષણ અને ઉકેલ'
+          : 'Analyze & Solve Instruction',
+      action: instruction,
+      status: 'pending',
+      retries: 0,
+    });
+  }
+
+  steps.push({
+    id: `tstep_${stamp}_3`,
+    stepNumber: 3,
+    agent: 'verification',
+    module: 'verifier',
+    title:
+      language === 'hi'
+        ? 'स्वतंत्र परिणाम सत्यापन'
+        : language === 'gu'
+        ? 'સ્વતંત્ર પરિણામ ચકાસણી'
+        : 'Independent Verification Audit',
+    action: `Independently verify actions, retrieved sources, security compliance, and result accuracy for: ${instruction}`,
+    status: 'pending',
+    retries: 0,
+  });
+
+  return steps;
+}
+
+function summarizeTaskResult(task: AutonomousTask): string {
+  const completedOutputs = task.execution_steps
+    .filter((s) => s.status === 'completed' && s.result)
+    .map((s) => `### ${s.stepNumber}. ${s.title}\n${s.result}`);
+  return completedOutputs.join('\n\n') || task.result || 'Task finished.';
+}
+
+async function runTaskLoop(taskId: string, userId: string): Promise<AutonomousTask> {
+  const existingTask = getAutonomousTask(taskId, userId);
+  if (!existingTask) {
+    throw new Error(`Task "${taskId}" not found for user.`);
+  }
+  if (existingTask.status === 'cancelled' || existingTask.status === 'completed') {
+    return existingTask;
+  }
+
+  const config = runtimeConfigs.get(taskId) ?? {
+    approvedStepKeys: [],
+    timeoutMs: 45_000,
+    maxStepRetries: 1,
+    learnFromHistory: true,
+  };
+
+  const controller = new AbortController();
+  activeControllers.set(taskId, controller);
+
+  const timeoutHandle = setTimeout(() => {
+    controller.abort(new Error(`Task exceeded ${config.timeoutMs}ms execution timeout.`));
+  }, config.timeoutMs);
+
+  let task = updateAutonomousTask(taskId, userId, {
+    status: 'running',
+    error: null,
+    auditLog: appendAudit(existingTask.auditLog, 'task_running', 'Execution loop started.'),
+  })!;
+
+  try {
+    let steps = [...task.execution_steps];
+    const memories = listMemories(userId);
+    let accumulatedActions: BrowserActionLog[] = [...task.browserActions];
+    let accumulatedScreenshots: BrowserScreenshot[] = [...task.screenshots];
+    let accumulatedSources: WebResearchSource[] = [...task.sources];
+    let latestVerification: VerificationResult | undefined = task.verification;
+
+    for (let idx = 0; idx < steps.length; idx++) {
+      // Check external cancellation before starting step
+      const latestCheck = getAutonomousTask(taskId, userId);
+      if (!latestCheck || latestCheck.status === 'cancelled' || controller.signal.aborted) {
+        const cancelMsg =
+          latestCheck?.error ||
+          (controller.signal.reason instanceof Error
+            ? controller.signal.reason.message
+            : 'Task cancelled by user.');
+        const cancelledSteps = steps.map((s) =>
+          s.status === 'running' || s.status === 'pending' || s.status === 'waiting_for_approval'
+            ? { ...s, status: 'cancelled' as const, error: cancelMsg }
+            : s
+        );
+        task = updateAutonomousTask(taskId, userId, {
+          status: 'cancelled',
+          execution_steps: cancelledSteps,
+          error: cancelMsg,
+          auditLog: appendAudit(latestCheck?.auditLog ?? task.auditLog, 'task_cancelled', cancelMsg),
+          completed_at: new Date().toISOString(),
+        })!;
+        return task;
+      }
+
+      const step = steps[idx];
+      if (step.status === 'completed') {
+        continue;
+      }
+
+      const stepStarted = Date.now();
+      steps = steps.map((s, i) =>
+        i === idx ? { ...s, status: 'running' as const, error: undefined } : s
+      );
+      task = updateAutonomousTask(taskId, userId, {
+        currentStep: idx + 1,
+        execution_steps: steps,
+        auditLog: appendAudit(task.auditLog, 'step_started', `Step ${step.stepNumber}: ${step.title}`),
+      })!;
+
+      const priorContext = steps
+        .slice(0, idx)
+        .filter((s) => s.result)
+        .map((s) => `Step ${s.stepNumber} (${s.agent}): ${s.result}`)
+        .join('\n\n');
+
+      // Step Type 1: Persistent SQLite Memory Vault Lookup (never fails on Gemini rate-limit)
+      if (step.agent === 'memory') {
+        const terms = task.instruction
+          .toLowerCase()
+          .split(/\s+/)
+          .filter((w) => w.length >= 3);
+        const matching = memories.filter((m) =>
+          terms.some((t) => `${m.title} ${m.content}`.toLowerCase().includes(t))
+        );
+        const selected = (matching.length > 0 ? matching : memories).slice(0, 6);
+        const memSummary =
+          selected.length > 0
+            ? selected.map((m) => `- [${m.category}] ${m.title}: ${m.content}`).join('\n')
+            : 'No prior persistent memories matched this instruction.';
+
+        steps = steps.map((s, i) =>
+          i === idx
+            ? {
+                ...s,
+                status: 'completed' as const,
+                result: `Checked ${memories.length} SQLite Memory Vault record(s):\n${memSummary}`,
+                durationMs: Date.now() - stepStarted,
+              }
+            : s
+        );
+        task = updateAutonomousTask(taskId, userId, {
+          execution_steps: steps,
+          auditLog: appendAudit(
+            task.auditLog,
+            'step_completed',
+            `Loaded ${memories.length} Memory Vault record(s).`
+          ),
+        })!;
+        continue;
+      }
+
+      // Execute specialist step with bounded retry logic on transient errors
+      let attempt = 0;
+      let stepResult: Awaited<ReturnType<typeof runSpecialistAgent>> | null = null;
+      let stepError: unknown = null;
+
+      while (attempt <= config.maxStepRetries) {
+        if (controller.signal.aborted) break;
+        try {
+          if (step.agent === 'verification' && (config.synthesizeRunner === undefined)) {
+            // Try Verification Agent; fall back cleanly to deterministic source/action verification on 429
+            try {
+              stepResult = await runSpecialistAgent({
+                agentId: 'verification',
+                prompt: step.action,
+                language: task.language,
+                memories,
+                workspaceId: userId,
+                priorContext: priorContext || undefined,
+                priorSources: accumulatedSources.length > 0 ? accumulatedSources : undefined,
+                signal: controller.signal,
+              });
+            } catch (verErr) {
+              const formatted = formatGeminiError(verErr, task.language);
+              if (accumulatedSources.length > 0 || accumulatedActions.length > 0) {
+                const det = buildDeterministicSourceVerification(
+                  priorContext,
+                  accumulatedSources,
+                  task.language,
+                  `Deterministic verification applied (${formatted.code})`
+                );
+                const passedActions =
+                  accumulatedActions.length > 0 &&
+                  accumulatedActions.every((a) => a.status === 'completed');
+                const mergedPassed =
+                  accumulatedSources.length > 0 ? det.passed : passedActions;
+                const finalDet: VerificationResult = {
+                  ...det,
+                  passed: mergedPassed,
+                  verdict: mergedPassed ? 'PASS' : 'FAIL',
+                  checkedItems: [
+                    ...det.checkedItems,
+                    `Browser actions verified: ${accumulatedActions.length} action(s), all completed=${passedActions}.`,
+                  ],
+                };
+                stepResult = {
+                  output: `${finalDet.verdict}: ${finalDet.summary}`,
+                  durationMs: Date.now() - stepStarted,
+                  verification: finalDet,
+                };
+              } else {
+                throw verErr;
+              }
+            }
+          } else {
+            stepResult = await runSpecialistAgent({
+              agentId: step.agent,
+              prompt: step.action,
+              language: task.language,
+              memories,
+              workspaceId: userId,
+              priorContext: priorContext || undefined,
+              priorSources: accumulatedSources.length > 0 ? accumulatedSources : undefined,
+              browserActionsInput: step.agent === 'browser' ? config.browserActions : undefined,
+              allowedDomains: config.allowedDomains,
+              blockedDomains: config.blockedDomains,
+              approvedStepKeys: config.approvedStepKeys,
+              captureScreenshot: config.captureScreenshot,
+              allowLoopbackForTest: config.allowLoopbackForTest,
+              signal: controller.signal,
+              browserDriver: config.browserDriver,
+              browserRunner: config.browserRunner,
+              webResearchRunner: config.webResearchRunner,
+              synthesizeRunner: config.synthesizeRunner,
+            });
+          }
+          stepError = null;
+          break;
+        } catch (err) {
+          stepError = err;
+          attempt += 1;
+          if (attempt > config.maxStepRetries || controller.signal.aborted) {
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      }
+
+      if (controller.signal.aborted) {
+        const cancelMsg =
+          controller.signal.reason instanceof Error
+            ? controller.signal.reason.message
+            : 'Task cancelled during execution.';
+        steps = steps.map((s, i) =>
+          i >= idx ? { ...s, status: 'cancelled' as const, error: i === idx ? cancelMsg : undefined } : s
+        );
+        task = updateAutonomousTask(taskId, userId, {
+          status: 'cancelled',
+          execution_steps: steps,
+          browserActions: accumulatedActions,
+          screenshots: accumulatedScreenshots,
+          sources: accumulatedSources,
+          error: cancelMsg,
+          auditLog: appendAudit(task.auditLog, 'task_cancelled', cancelMsg),
+          completed_at: new Date().toISOString(),
+        })!;
+        return task;
+      }
+
+      if (stepError || !stepResult) {
+        const errMsg = stepError instanceof Error ? stepError.message : 'Step execution failed.';
+        steps = steps.map((s, i) =>
+          i === idx
+            ? {
+                ...s,
+                status: 'failed' as const,
+                retries: attempt,
+                error: errMsg,
+                durationMs: Date.now() - stepStarted,
+              }
+            : s
+        );
+        task = updateAutonomousTask(taskId, userId, {
+          status: 'failed',
+          execution_steps: steps,
+          browserActions: accumulatedActions,
+          screenshots: accumulatedScreenshots,
+          sources: accumulatedSources,
+          error: errMsg,
+          auditLog: appendAudit(task.auditLog, 'step_failed', `Step ${step.stepNumber}: ${errMsg}`),
+          completed_at: new Date().toISOString(),
+        })!;
+        return task;
+      }
+
+      // Accumulate artifacts produced by this step
+      if (stepResult.browserActions?.length) {
+        accumulatedActions = [...accumulatedActions, ...stepResult.browserActions];
+      }
+      if (stepResult.screenshots?.length) {
+        accumulatedScreenshots = [...accumulatedScreenshots, ...stepResult.screenshots];
+      }
+      if (stepResult.sources?.length) {
+        const byUrl = new Map(accumulatedSources.map((s) => [s.url, s]));
+        for (const src of stepResult.sources) {
+          byUrl.set(src.url, src);
+        }
+        accumulatedSources = Array.from(byUrl.values());
+      }
+      if (stepResult.verification) {
+        latestVerification = stepResult.verification;
+      }
+
+      // Handle explicit Approval Gate pause cleanly
+      if (stepResult.browserRequiresApproval && stepResult.browserApprovalAction) {
+        const approval = createTaskApproval({
+          id: makeTaskId('appr'),
+          taskId,
+          userId,
+          stepId: step.id,
+          actionType: stepResult.browserApprovalAction.actionType,
+          target: stepResult.browserApprovalAction.target,
+          reason: stepResult.browserApprovalAction.reason,
+          payloadSummary: stepResult.browserApprovalAction.value,
+        });
+
+        steps = steps.map((s, i) =>
+          i === idx
+            ? {
+                ...s,
+                status: 'waiting_for_approval' as const,
+                requiresApproval: true,
+                result: stepResult.output,
+                browserActions: stepResult.browserActions,
+                sources: stepResult.sources,
+                durationMs: Date.now() - stepStarted,
+              }
+            : s
+        );
+
+        task = updateAutonomousTask(taskId, userId, {
+          status: 'waiting_for_approval',
+          execution_steps: steps,
+          browserActions: accumulatedActions,
+          screenshots: accumulatedScreenshots,
+          sources: accumulatedSources,
+          result: stepResult.output,
+          auditLog: appendAudit(
+            task.auditLog,
+            'approval_requested',
+            `${approval.actionType} on "${approval.target}": ${approval.reason}`
+          ),
+        })!;
+        return task;
+      }
+
+      const stepFailed =
+        Boolean(stepResult.browserFailed) ||
+        Boolean(stepResult.researchFailed) ||
+        (step.agent === 'verification' && Boolean(stepResult.verification) && !stepResult.verification?.passed);
+
+      steps = steps.map((s, i) =>
+        i === idx
+          ? {
+              ...s,
+              status: stepFailed ? ('failed' as const) : ('completed' as const),
+              retries: attempt,
+              result: stepResult.output,
+              error: stepFailed ? stepResult.output : undefined,
+              browserActions: stepResult.browserActions,
+              sources: stepResult.sources,
+              verification: stepResult.verification,
+              durationMs: Date.now() - stepStarted,
+            }
+          : s
+      );
+
+      if (stepFailed) {
+        task = updateAutonomousTask(taskId, userId, {
+          status: 'failed',
+          execution_steps: steps,
+          browserActions: accumulatedActions,
+          screenshots: accumulatedScreenshots,
+          sources: accumulatedSources,
+          verification: latestVerification ?? null,
+          result: stepResult.output,
+          error: `Step ${step.stepNumber} (${step.agent}) reported a failure or security block.`,
+          auditLog: appendAudit(
+            task.auditLog,
+            'step_failed',
+            `Step ${step.stepNumber} (${step.agent}) did not pass.`
+          ),
+          completed_at: new Date().toISOString(),
+        })!;
+        return task;
+      }
+
+      task = updateAutonomousTask(taskId, userId, {
+        execution_steps: steps,
+        browserActions: accumulatedActions,
+        screenshots: accumulatedScreenshots,
+        sources: accumulatedSources,
+        verification: latestVerification ?? null,
+        auditLog: appendAudit(
+          task.auditLog,
+          'step_completed',
+          `Step ${step.stepNumber} (${step.agent}) completed.`
+        ),
+      })!;
+    }
+
+    const finalResult = summarizeTaskResult(task);
+    task = updateAutonomousTask(taskId, userId, {
+      status: 'completed',
+      result: finalResult,
+      verification: latestVerification ?? null,
+      auditLog: appendAudit(task.auditLog, 'task_completed', 'All execution and verification steps passed.'),
+      completed_at: new Date().toISOString(),
+    })!;
+
+    // Persist learning summary to SQLite Memory Vault
+    if (config.learnFromHistory) {
+      try {
+        createMemory({
+          id: `mem_task_${taskId}`,
+          workspaceId: userId,
+          category: 'project',
+          title: `Task Outcome: ${task.instruction.slice(0, 64)}`,
+          content: `Instruction: ${task.instruction}\nStatus: completed\nSummary: ${finalResult.slice(0, 600)}`,
+          language: task.language,
+          importance: 3,
+        });
+      } catch {
+        // Non-fatal if memory save hits uniqueness constraint
+      }
+    }
+
+    return task;
+  } finally {
+    clearTimeout(timeoutHandle);
+    activeControllers.delete(taskId);
+  }
+}
+
+export async function startAutonomousTask(
+  options: StartAutonomousTaskOptions
+): Promise<AutonomousTask> {
+  const language: LanguageCode = options.language ?? 'en';
+  const agent: AgentId = options.agent ?? 'master';
+  const taskId = makeTaskId('task');
+
+  const steps = await buildStructuredTaskSteps({
+    instruction: options.instruction,
+    language,
+    agent,
+    userId: options.userId,
+    browserActions: options.browserActions,
+  });
+
+  const created = createAutonomousTask({
+    task_id: taskId,
+    user_id: options.userId,
+    instruction: options.instruction,
+    language,
+    agent,
+    execution_steps: steps,
+    status: 'planning',
+    auditLog: [
+      {
+        timestamp: new Date().toISOString(),
+        event: 'task_planned',
+        detail: `Master Brain planned ${steps.length} execution step(s) in ${language}.`,
+      },
+    ],
+  });
+
+  runtimeConfigs.set(taskId, {
+    browserActions: options.browserActions,
+    allowedDomains: options.allowedDomains,
+    blockedDomains: options.blockedDomains,
+    captureScreenshot: options.captureScreenshot,
+    approvedStepKeys: [],
+    timeoutMs: Math.min(90_000, Math.max(2_000, options.timeoutMs ?? 45_000)),
+    maxStepRetries: Math.min(2, Math.max(0, options.maxStepRetries ?? 1)),
+    learnFromHistory: options.learnFromHistory ?? true,
+    allowLoopbackForTest: options.allowLoopbackForTest,
+    browserDriver: options.browserDriver,
+    browserRunner: options.browserRunner,
+    webResearchRunner: options.webResearchRunner,
+    synthesizeRunner: options.synthesizeRunner,
+  });
+
+  const executionPromise = runTaskLoop(taskId, options.userId).finally(() => {
+    activeExecutions.delete(taskId);
+  });
+  activeExecutions.set(taskId, executionPromise);
+
+  if (options.waitForCompletion !== false) {
+    return executionPromise;
+  }
+
+  return getAutonomousTask(taskId, options.userId) ?? created;
+}
+
+export async function cancelAutonomousTask(
+  taskId: string,
+  userId: string
+): Promise<AutonomousTask | null> {
+  const existing = getAutonomousTask(taskId, userId);
+  if (!existing) return null;
+
+  if (
+    existing.status === 'completed' ||
+    existing.status === 'failed' ||
+    existing.status === 'cancelled'
+  ) {
+    return existing;
+  }
+
+  const controller = activeControllers.get(taskId);
+  if (controller && !controller.signal.aborted) {
+    controller.abort(new Error('Task stopped by user.'));
+  }
+
+  const cancelledSteps = existing.execution_steps.map((s) =>
+    s.status === 'pending' || s.status === 'running' || s.status === 'waiting_for_approval'
+      ? { ...s, status: 'cancelled' as AutonomousTaskStatus, error: 'Stopped by user.' }
+      : s
+  );
+
+  const updated = updateAutonomousTask(taskId, userId, {
+    status: 'cancelled',
+    execution_steps: cancelledSteps,
+    error: 'Task stopped by user.',
+    auditLog: appendAudit(existing.auditLog, 'task_cancelled', 'Stop Task requested by user.'),
+    completed_at: new Date().toISOString(),
+  });
+
+  const inflight = activeExecutions.get(taskId);
+  if (inflight) {
+    await inflight.catch(() => undefined);
+  }
+
+  return getAutonomousTask(taskId, userId) ?? updated;
+}
+
+export async function approveTaskPendingAction(params: {
+  taskId: string;
+  userId: string;
+  approvalId?: string;
+  waitForCompletion?: boolean;
+}): Promise<AutonomousTask | null> {
+  const existing = getAutonomousTask(params.taskId, params.userId);
+  if (!existing) return null;
+
+  const targetApproval = params.approvalId
+    ? existing.approvals.find((a) => a.id === params.approvalId && a.status === 'pending')
+    : existing.approvals.find((a) => a.status === 'pending');
+
+  if (!targetApproval) {
+    throw new Error('No pending approval request found for this task.');
+  }
+
+  decideTaskApproval({
+    approvalId: targetApproval.id,
+    taskId: params.taskId,
+    userId: params.userId,
+    decision: 'approved',
+    decidedBy: params.userId,
+  });
+
+  const cfg = runtimeConfigs.get(params.taskId) ?? {
+    approvedStepKeys: [],
+    timeoutMs: 45_000,
+    maxStepRetries: 1,
+    learnFromHistory: true,
+  };
+  cfg.approvedStepKeys = Array.from(
+    new Set([...cfg.approvedStepKeys, `${targetApproval.actionType}:${targetApproval.target}`])
+  );
+  runtimeConfigs.set(params.taskId, cfg);
+
+  const updatedSteps = existing.execution_steps.map((s) =>
+    s.id === targetApproval.stepId ? { ...s, status: 'pending' as const } : s
+  );
+
+  updateAutonomousTask(params.taskId, params.userId, {
+    status: 'running',
+    execution_steps: updatedSteps,
+    auditLog: appendAudit(
+      existing.auditLog,
+      'approval_granted',
+      `User approved ${targetApproval.actionType} on "${targetApproval.target}". Resuming task.`
+    ),
+  });
+
+  const executionPromise = runTaskLoop(params.taskId, params.userId).finally(() => {
+    activeExecutions.delete(params.taskId);
+  });
+  activeExecutions.set(params.taskId, executionPromise);
+
+  if (params.waitForCompletion !== false) {
+    return executionPromise;
+  }
+
+  return getAutonomousTask(params.taskId, params.userId);
+}
+
+export async function rejectTaskPendingAction(params: {
+  taskId: string;
+  userId: string;
+  approvalId?: string;
+  reason?: string;
+}): Promise<AutonomousTask | null> {
+  const existing = getAutonomousTask(params.taskId, params.userId);
+  if (!existing) return null;
+
+  const targetApproval = params.approvalId
+    ? existing.approvals.find((a) => a.id === params.approvalId && a.status === 'pending')
+    : existing.approvals.find((a) => a.status === 'pending');
+
+  if (!targetApproval) {
+    throw new Error('No pending approval request found for this task.');
+  }
+
+  decideTaskApproval({
+    approvalId: targetApproval.id,
+    taskId: params.taskId,
+    userId: params.userId,
+    decision: 'rejected',
+    decidedBy: params.userId,
+  });
+
+  const rejectReason =
+    params.reason ||
+    `User rejected consequential action (${targetApproval.actionType} on "${targetApproval.target}").`;
+
+  const updatedSteps = existing.execution_steps.map((s) =>
+    s.id === targetApproval.stepId || s.status === 'pending'
+      ? { ...s, status: 'cancelled' as const, error: rejectReason }
+      : s
+  );
+
+  return updateAutonomousTask(params.taskId, params.userId, {
+    status: 'cancelled',
+    execution_steps: updatedSteps,
+    error: rejectReason,
+    auditLog: appendAudit(existing.auditLog, 'approval_rejected', rejectReason),
+    completed_at: new Date().toISOString(),
+  });
+}
+
+export function getTaskForWorkspace(taskId: string, userId: string): AutonomousTask | null {
+  return getAutonomousTask(taskId, userId);
+}
+
+export function listTasksForWorkspace(userId: string, limit = 40): AutonomousTask[] {
+  return listAutonomousTasks(userId, limit);
+}

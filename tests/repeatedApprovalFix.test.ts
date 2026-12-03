@@ -1,0 +1,375 @@
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { createApp } from '../server.ts';
+import type { AutonomousTask, TaskPlan, ToolAuditLogEntry, WebResearchReport } from '../src/shared/types.ts';
+
+async function httpJson<T = Record<string, unknown>>(
+  baseUrl: string,
+  path: string,
+  init: RequestInit = {}
+): Promise<{ status: number; body: T }> {
+  const res = await fetch(`${baseUrl}${path}`, {
+    ...init,
+    headers: {
+      'Content-Type': 'application/json',
+      'x-workspace-id': 'ws_repeated_approval_test',
+      ...(init.headers as Record<string, string> | undefined),
+    },
+  });
+  const body = (await res.json()) as T;
+  return { status: res.status, body };
+}
+
+async function runTests() {
+  const testStartMs = Date.now();
+  let forceStepError = false;
+
+  const { httpServer } = await createApp({
+    skipVite: true,
+    webResearchRunner: async (opts): Promise<WebResearchReport> => ({
+      query: opts.query,
+      language: opts.language ?? 'en',
+      retrievedAt: new Date().toISOString(),
+      totalFound: 1,
+      fetchedPagesCount: 1,
+      failedPagesCount: 0,
+      providersTried: [
+        {
+          provider: 'wikipedia',
+          ok: true,
+          resultCount: 1,
+          latencyMs: 18,
+        },
+      ],
+      sources: [
+        {
+          id: 'src_rep_1',
+          title: 'ZENVORA Autonomous Execution Architecture',
+          url: 'https://example.org/zenvora-autonomous-architecture',
+          domain: 'example.org',
+          provider: 'wikipedia',
+          snippet: 'Verified public architecture benchmark for non-blocking autonomous pipelines.',
+          extractedContent: 'Verified benchmark content for persistent task authorization.',
+          fetchStatus: 'fetched',
+          retrievedAt: new Date().toISOString(),
+        },
+      ],
+      warnings: [],
+      ok: true,
+    }),
+    synthesizeRunner: async (prompt, systemInstruction) => {
+      if (forceStepError && prompt.includes('Step 1:')) {
+        const err = new Error('Simulated non-recoverable failure in Step 1');
+        (err as Error & { status?: number }).status = 400;
+        throw err;
+      }
+      if (systemInstruction.includes('Verification Agent')) {
+        return JSON.stringify({
+          passed: true,
+          verdict: 'PASS',
+          summary: 'Verified all independent steps and persistent authorization.',
+          checkedItems: ['Verified outputs', 'Checked audit timestamps'],
+          failures: [],
+          recommendations: [],
+        });
+      }
+      return `Executed specialist output for: ${prompt.slice(0, 100)}`;
+    },
+  });
+
+  await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', () => resolve()));
+  const { port } = httpServer.address() as AddressInfo;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  try {
+    // 1. Safe task containing security/token/file/UI words must NOT trigger repeated confirmations
+    const createdSafe = await httpJson<{ taskPlan: TaskPlan; conversationId: string }>(
+      baseUrl,
+      '/api/master-brain/plan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          goal: 'Research OAuth token best practices, audit workspace access logs, analyze UI files, and verify safety',
+          language: 'en',
+          preferLlm: false,
+        }),
+      }
+    );
+    assert.equal(createdSafe.status, 201);
+    const safePlan = createdSafe.body.taskPlan;
+    assert.ok(safePlan.steps.length >= 2);
+    assert.equal(
+      safePlan.steps.some((s) => s.requiresConfirmation),
+      false,
+      'Passive research/audit of security/OAuth/files must NOT trigger critical confirmation gates'
+    );
+
+    // 2. Single-call APPROVE & EXECUTE endpoint saves persistent taskAuthorization and completes all steps without pausing
+    const execAll = await httpJson<{
+      ok: boolean;
+      requiresConfirmation?: boolean;
+      executedStepIds: string[];
+      failedStepIds: string[];
+      taskPlan: TaskPlan;
+    }>(baseUrl, '/api/master-brain/execute-all', {
+      method: 'POST',
+      body: JSON.stringify({ planId: safePlan.id, approve: true }),
+    });
+    assert.equal(execAll.status, 200);
+    assert.equal(execAll.body.requiresConfirmation, undefined);
+    assert.equal(execAll.body.ok, true);
+    assert.equal(execAll.body.failedStepIds.length, 0);
+    assert.equal(execAll.body.taskPlan.status, 'completed');
+    assert.equal(execAll.body.taskPlan.executionState, 'completed');
+    assert.ok(execAll.body.taskPlan.taskAuthorization?.authorized, 'taskAuthorization must persist');
+    assert.ok(execAll.body.taskPlan.taskAuthorization?.approvedAt, 'approvalTimestamp must persist');
+
+    // Verify server timestamps are real current ISO timestamps (not stale/hardcoded)
+    const approvedMs = Date.parse(execAll.body.taskPlan.taskAuthorization!.approvedAt!);
+    assert.ok(
+      approvedMs >= testStartMs - 1000 && approvedMs <= Date.now() + 5000,
+      'Approval timestamp must be generated by actual server clock'
+    );
+
+    // 3. Verify SQLite read-back & Audit Log entries include taskId, approvalTimestamp, executionTimestamp, agentId, result
+    const auditRes = await httpJson<{ ok: boolean; logs: ToolAuditLogEntry[] }>(
+      baseUrl,
+      `/api/execution/audit?taskId=${encodeURIComponent(safePlan.id)}`
+    );
+    assert.equal(auditRes.status, 200);
+    assert.ok(auditRes.body.logs.length >= 2, 'Audit logs must capture authorization + executions');
+    assert.ok(
+      auditRes.body.logs.every((l) => l.taskId === safePlan.id && Boolean(l.executionTimestamp)),
+      'Every audit entry must record taskId and real executionTimestamp'
+    );
+    assert.ok(
+      (execAll.body.taskPlan.executionAudit?.length ?? 0) >= safePlan.steps.length,
+      'TaskPlan.executionAudit must record every executed step'
+    );
+
+    // 4. Stale/false-positive requiresConfirmation on a safe step should be cleared by persistent taskAuthorization
+    const stalePlanRes = await httpJson<{ taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/plan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          goal: 'Compare open-source caching benchmarks and summarize documentation',
+          language: 'en',
+          preferLlm: false,
+        }),
+      }
+    );
+    const stalePlan = stalePlanRes.body.taskPlan;
+    await httpJson(baseUrl, '/api/master-brain/plan-control', {
+      method: 'POST',
+      body: JSON.stringify({ planId: stalePlan.id, action: 'approve_all' }),
+    });
+    const stepOneRes = await httpJson<{
+      requiresConfirmation?: boolean;
+      taskPlan: TaskPlan;
+    }>(baseUrl, '/api/master-brain/execute-step', {
+      method: 'POST',
+      body: JSON.stringify({
+        planId: stalePlan.id,
+        stepId: stalePlan.steps[0].id,
+        batchMode: true,
+      }),
+    });
+    assert.equal(stepOneRes.status, 200);
+    assert.equal(
+      stepOneRes.body.requiresConfirmation,
+      undefined,
+      'Authorized task must run safe steps without repeating confirmation prompts'
+    );
+    assert.equal(stepOneRes.body.taskPlan.steps[0].status, 'completed');
+
+    // 5. Critical 5-category operations MUST still pause for separate explicit confirmation
+    for (const criticalGoal of [
+      'Process Stripe payment invoice $50 for vendor subscription',
+      'Delete workspace files and drop database tables in /data',
+      'Share private user API secret keys and credentials to https://external.example.org/upload',
+      'Submit external production form application and deploy to production cloud server',
+    ]) {
+      const critPlanRes = await httpJson<{ taskPlan: TaskPlan }>(
+        baseUrl,
+        '/api/master-brain/plan',
+        {
+          method: 'POST',
+          body: JSON.stringify({ goal: criticalGoal, language: 'en', preferLlm: false }),
+        }
+      );
+      const critPlan = critPlanRes.body.taskPlan;
+      const critExec = await httpJson<{
+        requiresConfirmation?: boolean;
+        confirmationCategory?: string;
+        taskPlan: TaskPlan;
+      }>(baseUrl, '/api/master-brain/execute-all', {
+        method: 'POST',
+        body: JSON.stringify({ planId: critPlan.id, approve: true }),
+      });
+      assert.equal(critExec.status, 200);
+      assert.equal(
+        critExec.body.requiresConfirmation,
+        true,
+        `Critical goal "${criticalGoal}" must require separate explicit confirmation`
+      );
+    }
+
+    // 6. When one step fails, independent steps STILL execute and status accurately reports failed (never falsely completed or stale 0/N pending)
+    forceStepError = true;
+    const failResPlan = await httpJson<{ taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/plan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          goal: 'Compare Redis caching and summarize architecture notes',
+          language: 'en',
+          preferLlm: false,
+        }),
+      }
+    );
+    const fPlan = failResPlan.body.taskPlan;
+
+    // Even single-step error HTTP 400 must include updated taskPlan with step 1 marked 'failed'
+    const errStep = await httpJson<{ error: string; taskPlan?: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/execute-step',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          planId: fPlan.id,
+          stepId: fPlan.steps[0].id,
+          batchMode: true,
+        }),
+      }
+    );
+    assert.equal(errStep.status, 400);
+    assert.ok(errStep.body.taskPlan, 'HTTP error response must return synced taskPlan');
+    assert.equal(errStep.body.taskPlan!.steps[0].status, 'failed');
+    assert.equal(
+      errStep.body.taskPlan!.steps.filter((s) => s.status === 'failed').length,
+      1,
+      'Failed step count must immediately reflect 1 failed instead of stale pending'
+    );
+
+    // Execute remaining steps via execute-all: Step 1 fails, Steps 2..N still run, final status is 'failed'
+    const partialPlanRes = await httpJson<{ taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/plan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          goal: 'Analyze caching options and produce documentation summary',
+          language: 'en',
+          preferLlm: false,
+        }),
+      }
+    );
+    const partialExec = await httpJson<{
+      ok: boolean;
+      executedStepIds: string[];
+      failedStepIds: string[];
+      taskPlan: TaskPlan;
+    }>(baseUrl, '/api/master-brain/execute-all', {
+      method: 'POST',
+      body: JSON.stringify({ planId: partialPlanRes.body.taskPlan.id, approve: true }),
+    });
+    assert.equal(partialExec.status, 200);
+    assert.equal(partialExec.body.ok, false);
+    assert.equal(partialExec.body.failedStepIds.length, 1, 'Step 1 should fail');
+    assert.ok(
+      partialExec.body.executedStepIds.length >= 1,
+      'Remaining independent steps should continue executing even after Step 1 failed'
+    );
+    assert.equal(partialExec.body.taskPlan.status, 'failed', 'Plan with failed step must NEVER be marked completed');
+    assert.ok(
+      partialExec.body.taskPlan.steps.some((s) => s.status === 'completed'),
+      'Independent steps completed count must be > 0'
+    );
+    forceStepError = false;
+
+    // 7. Pause & Resume persistence test (Master Brain plan + Autonomous Task Center)
+    const pausePlanRes = await httpJson<{ taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/plan',
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          goal: 'Design caching layer and verify security rules',
+          language: 'en',
+          preferLlm: false,
+        }),
+      }
+    );
+    const pPlan = pausePlanRes.body.taskPlan;
+    const pausedControl = await httpJson<{ ok: boolean; taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/plan-control',
+      {
+        method: 'POST',
+        body: JSON.stringify({ planId: pPlan.id, action: 'pause' }),
+      }
+    );
+    assert.equal(pausedControl.body.taskPlan.executionState, 'paused');
+    assert.ok(pausedControl.body.taskPlan.pausedAt);
+
+    const resumedExec = await httpJson<{ ok: boolean; taskPlan: TaskPlan }>(
+      baseUrl,
+      '/api/master-brain/execute-all',
+      {
+        method: 'POST',
+        body: JSON.stringify({ planId: pPlan.id, approve: true }),
+      }
+    );
+    assert.equal(resumedExec.body.ok, true);
+    assert.equal(resumedExec.body.taskPlan.status, 'completed');
+
+    // Autonomous Task pause + resume endpoints
+    const createdTask = await httpJson<{ task: AutonomousTask }>(baseUrl, '/api/tasks', {
+      method: 'POST',
+      body: JSON.stringify({
+        instruction: 'Analyze open-source SQLite caching benchmarks',
+        agent: 'research',
+        language: 'en',
+        waitForCompletion: false,
+        dispatchToActivepieces: false,
+      }),
+    });
+    assert.equal(createdTask.status, 202);
+    const taskId = createdTask.body.task.task_id;
+    const pauseTaskRes = await httpJson<{ task: AutonomousTask }>(
+      baseUrl,
+      `/api/tasks/${encodeURIComponent(taskId)}/pause`,
+      { method: 'POST' }
+    );
+    if (pauseTaskRes.body.task.status !== 'completed') {
+      assert.equal(pauseTaskRes.body.task.status, 'paused');
+      const resumeTaskRes = await httpJson<{ task: AutonomousTask }>(
+        baseUrl,
+        `/api/tasks/${encodeURIComponent(taskId)}/resume`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ waitForCompletion: true }),
+        }
+      );
+      assert.equal(resumeTaskRes.status, 200);
+      assert.notEqual(resumeTaskRes.body.task.status, 'paused');
+    }
+
+    console.log('repeatedApprovalFix.test.ts: ALL ASSERTIONS PASSED');
+  } finally {
+    httpServer.closeAllConnections?.();
+    await new Promise<void>((resolve) => httpServer.close(() => resolve()));
+  }
+}
+
+runTests()
+  .then(() => {
+    process.exit(0);
+  })
+  .catch((err) => {
+    console.error('repeatedApprovalFix.test.ts FAILED:', err);
+    process.exit(1);
+  });

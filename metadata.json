@@ -1,0 +1,6 @@
+{
+  "name": "VISHWA AI — Universal Master Brain",
+  "description": "Mobile-first multi-agent AI ecosystem powered by Gemini with Master Brain task orchestration, 5 specialized agents, English/Hindi/Gujarati support, and persistent database storage.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
