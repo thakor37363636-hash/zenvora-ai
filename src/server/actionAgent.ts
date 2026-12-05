@@ -2689,12 +2689,13 @@ export async function runActionAgentMission(options: ActionAgentOptions): Promis
         const hadAnyChange = steps.some((s) => s.executed && s.screenChanged);
         const matchedExpects = expectations.expectedResultTerms.filter((t) => lowerNow.includes(t));
         const hasRealVerificationEvidence =
-          (hadAnyChange || steps.length === 0) &&
-          (expectations.expectedResultTerms.length === 0 || matchedExpects.length > 0);
+          expectations.expectedResultTerms.length > 0
+            ? matchedExpects.length > 0
+            : (hadAnyChange && (lowerNow.includes('success') || lowerNow.includes('confirmed') || lowerNow.includes('complete') || lowerNow.includes('result') || lowerNow.length > 100));
 
         finalVerification = {
-          passed: hasRealVerificationEvidence && (hadAnyChange || analysis.goalAchieved),
-          verdict: hasRealVerificationEvidence && (hadAnyChange || analysis.goalAchieved) ? 'PASS' : 'FAIL',
+          passed: hasRealVerificationEvidence && analysis.goalAchieved,
+          verdict: hasRealVerificationEvidence && analysis.goalAchieved ? 'PASS' : 'FAIL',
           summary:
             analysis.verificationEvidence ||
             (hasRealVerificationEvidence
@@ -3177,50 +3178,60 @@ export async function runActionAgentMission(options: ActionAgentOptions): Promis
         ? `Title="${extractedInfo.title}" Headings=[${extractedInfo.headings.join(' | ')}] Excerpt="${extractedInfo.excerpt.slice(0, 320)}"`
         : '';
 
-      if (finalVerification.passed) {
-        const mem = createMemory({
-          id: makeId('mem_act'),
-          workspaceId: options.workspaceId,
-          category: 'fact',
-          title: `Action Agent Verified (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`,
-          content: `Status: ${executionStatus} | Start URL: ${urlCheck.url} | Final URL: ${currentCap.observation.url} | Cycles: ${steps.length} | Retries: ${retriesAttempted} | Screenshots(${screenshots.length}): ${screenshotManifest} | Actions: ${actionTraceSummary} | Extracted: ${extractedBrief} | Outcome: ${finalVerification.summary}`,
-          language,
-          importance: 4,
-        });
-        persistedMemoryId = mem.id;
+      try {
+        if (finalVerification.passed) {
+          const mem = createMemory({
+            id: makeId('mem_act'),
+            workspaceId: options.workspaceId,
+            category: 'fact',
+            title: redactSecrets(`Action Agent Verified (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`),
+            content: redactSecrets(`Status: ${executionStatus} | Start URL: ${urlCheck.url} | Final URL: ${currentCap.observation.url} | Cycles: ${steps.length} | Retries: ${retriesAttempted} | Screenshots(${screenshots.length}): ${screenshotManifest} | Actions: ${actionTraceSummary} | Extracted: ${extractedBrief} | Outcome: ${finalVerification.summary}`),
+            language,
+            importance: 4,
+          });
+          persistedMemoryId = mem.id;
+        } else {
+          const failMem = createMemory({
+            id: makeId('mem_act_fail'),
+            workspaceId: options.workspaceId,
+            category: 'instruction',
+            title: redactSecrets(`Action Agent Failure Record (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`),
+            content: redactSecrets(`Status: ${executionStatus} | Final URL: ${currentCap.observation.url} | Screenshots(${screenshots.length}): ${screenshotManifest} | Failure: ${finalVerification.failures.join('; ') || finalVerification.summary} | Trace: ${actionTraceSummary}`),
+            language,
+            importance: 4,
+          });
+          failureMemoryId = failMem.id;
+        }
+      } catch (memErr) {
+        console.warn('Memory persistence warning (non-fatal):', memErr);
+      }
 
-        const ragDoc = ingestRagDocument({
-          id: makeId('rag_act'),
-          workspaceId: options.workspaceId,
-          title: `Action Pattern (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`,
-          content: [
-            `Final URL: ${currentCap.observation.url}`,
-            `Start URL: ${urlCheck.url}`,
-            `Task: ${cleanGoalTitle}`,
-            `Execution Status: ${executionStatus}`,
-            `Verified Outcome: ${finalVerification.summary}`,
-            `Extracted Information: ${extractedBrief}`,
-            `Actions Executed: ${actionTraceSummary}`,
-            `Screenshots Captured (${screenshots.length}): ${screenshotManifest}`,
-            `Notes: ${improvementNotes.join(' ')}`,
-          ].join('\n'),
-          sourceType: 'browser_extract',
-          sourceUrl: currentCap.observation.url,
-          language,
-          trustLevel: 'user_verified',
-        });
-        persistedRagDocId = ragDoc.id;
-      } else {
-        const failMem = createMemory({
-          id: makeId('mem_act_fail'),
-          workspaceId: options.workspaceId,
-          category: 'instruction',
-          title: `Action Agent Failure Record (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`,
-          content: `Status: ${executionStatus} | Final URL: ${currentCap.observation.url} | Screenshots(${screenshots.length}): ${screenshotManifest} | Failure: ${finalVerification.failures.join('; ') || finalVerification.summary} | Trace: ${actionTraceSummary}`,
-          language,
-          importance: 4,
-        });
-        failureMemoryId = failMem.id;
+      try {
+        if (finalVerification.passed) {
+          const ragDoc = ingestRagDocument({
+            id: makeId('rag_act'),
+            workspaceId: options.workspaceId,
+            title: redactSecrets(`Action Pattern (${getDomainFromUrl(currentCap.observation.url)}): ${cleanGoalTitle}`),
+            content: redactSecrets([
+              `Final URL: ${currentCap.observation.url}`,
+              `Start URL: ${urlCheck.url}`,
+              `Task: ${cleanGoalTitle}`,
+              `Execution Status: ${executionStatus}`,
+              `Verified Outcome: ${finalVerification.summary}`,
+              `Extracted Information: ${extractedBrief}`,
+              `Actions Executed: ${actionTraceSummary}`,
+              `Screenshots Captured (${screenshots.length}): ${screenshotManifest}`,
+              `Notes: ${improvementNotes.join(' ')}`,
+            ].join('\n')),
+            sourceType: 'browser_extract',
+            sourceUrl: currentCap.observation.url,
+            language,
+            trustLevel: 'user_verified',
+          });
+          persistedRagDocId = ragDoc.id;
+        }
+      } catch (ragErr) {
+        console.warn('RAG document ingestion warning (non-fatal):', ragErr);
       }
     }
 

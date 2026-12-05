@@ -263,6 +263,17 @@ async function runTests() {
     assert.equal(gatedAction.ok, false);
     assert.equal(gatedAction.requiresApproval, true);
 
+    // 4. False PASS Prevention Test (Screen changed but goal not achieved)
+    const falsePassReport = await runActionAgentMission({
+      workspaceId: `${workspaceId}_falsepass`,
+      goal: `Open ${testPageUrl}, click Activate Verification, and confirm NonExistentTargetTermXYZ`,
+      startUrl: testPageUrl,
+      allowLoopbackForTest: true,
+      maxCycles: 2,
+      persistToMemory: false,
+    });
+    assert.equal(falsePassReport.verification.passed, false, 'Screen changed alone must never pass when expected term is missing');
+
     console.log(
       JSON.stringify(
         {

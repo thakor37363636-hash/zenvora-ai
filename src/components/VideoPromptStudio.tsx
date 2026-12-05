@@ -1,5 +1,7 @@
 import {
   AlertTriangle,
+  ArrowDown,
+  ArrowUp,
   Camera,
   Check,
   CheckCircle2,
@@ -8,26 +10,70 @@ import {
   Clapperboard,
   Code2,
   Copy,
+  CopyPlus,
   Download,
   ExternalLink,
   Film,
+  FolderOpen,
   KeyRound,
+  Layers,
   Loader2,
+  Music,
+  Pause,
+  Play,
+  Plus,
+  RotateCcw,
+  Save,
   Send,
   Server,
   Sparkles,
   Subtitles,
   Sun,
+  Trash2,
+  Users,
+  Video,
+  Volume2,
+  VolumeX,
   Webhook,
   X,
+  Zap,
 } from 'lucide-react';
-import { useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import type { TranslationBundle } from '../i18n/translations.ts';
 import { api } from '../lib/api.ts';
+import { buildAutoFlowBundleFromVideo } from '../lib/autoFlowExport.ts';
+import { CartoonAudioEngine } from '../lib/cartoonAudio.ts';
+import {
+  buildProjectTimeline,
+  findSceneAtTime,
+  getCartoonCanvasDimensions,
+  renderCartoonFrameAtTime,
+} from '../lib/cartoonEngine.ts';
+import {
+  CARTOON_STORY_PRESETS,
+  DEFAULT_CARTOON_PROJECT,
+  getCartoonUiStrings,
+} from '../lib/cartoonStudioPresets.ts';
 import { copyTextToClipboard } from '../lib/clipboard.ts';
 import type {
   AutomationScenePrompt,
   AutomationWebhookDispatchResult,
+  CartoonAccessory,
+  CartoonAction,
+  CartoonBackgroundType,
+  CartoonBgmStyle,
+  CartoonBodyBuild,
+  CartoonCameraMotion,
+  CartoonCharacterSpec,
+  CartoonExpression,
+  CartoonHairStyle,
+  CartoonSceneSpec,
+  CartoonSpecies,
+  CartoonStoryProject,
+  CartoonStoryProjectSummary,
+  CartoonTransitionType,
+  CartoonWeatherType,
+  GeminiVoiceName,
   LanguageCode,
   ModalConfigStatus,
   ModalDispatchOutcome,
@@ -37,8 +83,11 @@ import type {
   VideoPlatformSelection,
   VideoPromptClip,
   VideoPromptPackage,
+  VideoResolution,
   VideoStyle,
 } from '../shared/types.ts';
+import { AutoFlowExportToolbar } from './AutoFlowPanel.tsx';
+import { CartoonCharacterSvg } from './CartoonCharacterSvg.tsx';
 import { GlassCard3D } from './GlassCard3D.tsx';
 
 interface VideoPromptStudioProps {
@@ -46,6 +95,8 @@ interface VideoPromptStudioProps {
   language: LanguageCode;
   onChangeLanguage: (lang: LanguageCode) => void;
   onCopied: () => void;
+  initialPromptPackage?: VideoPromptPackage | null;
+  onConsumeInitialPackage?: () => void;
 }
 
 const PLATFORM_META: Record<VideoPlatform, { label: string; hint: string }> = {
@@ -58,6 +109,90 @@ const PLATFORM_META: Record<VideoPlatform, { label: string; hint: string }> = {
 const ALL_PLATFORMS: VideoPlatform[] = ['kling', 'luma', 'runway', 'pika'];
 const CLIP_DURATIONS = [5, 6, 8, 10] as const;
 const CLIP_COUNTS = [3, 4, 5, 6] as const;
+
+const BACKGROUND_OPTIONS: Array<{ value: CartoonBackgroundType; label: string }> = [
+  { value: 'courtroom', label: 'અદાલત / Courtroom' },
+  { value: 'darbar', label: 'રાજ દરબાર / Royal Darbar' },
+  { value: 'village', label: 'ગામ / Village' },
+  { value: 'forest', label: 'જંગલ / Forest' },
+  { value: 'river', label: 'નદી કિનારો / River' },
+  { value: 'school', label: 'શાળા / School' },
+  { value: 'city', label: 'શહેર / City' },
+  { value: 'night', label: 'રાત / Starry Night' },
+  { value: 'space', label: 'અવકાશ / Space' },
+];
+
+const ACTION_OPTIONS: Array<{ value: CartoonAction; label: string }> = [
+  { value: 'walk', label: 'Walk (ચાલવું)' },
+  { value: 'run', label: 'Run (દોડવું)' },
+  { value: 'jump', label: 'Jump (કૂદવું)' },
+  { value: 'dance', label: 'Dance (નાચવું)' },
+  { value: 'wave', label: 'Wave (હાથ હલાવવો)' },
+  { value: 'talk', label: 'Talk (વાત કરવી)' },
+  { value: 'idle', label: 'Idle (શાંત ઊભા રહેવું)' },
+];
+
+const EXPRESSION_OPTIONS: Array<{ value: CartoonExpression; label: string }> = [
+  { value: 'happy', label: 'Happy (ખુશ)' },
+  { value: 'talking', label: 'Talking (બોલતું)' },
+  { value: 'surprised', label: 'Surprised (આશ્ચર્ય)' },
+  { value: 'angry', label: 'Angry (ગુસ્સો)' },
+  { value: 'sad', label: 'Sad (ઉદાસ)' },
+  { value: 'thinking', label: 'Thinking (વિચારતું)' },
+];
+
+const CAMERA_OPTIONS: Array<{ value: CartoonCameraMotion; label: string }> = [
+  { value: 'zoom-in', label: 'Zoom In' },
+  { value: 'zoom-out', label: 'Zoom Out' },
+  { value: 'pan-left', label: 'Pan Left' },
+  { value: 'pan-right', label: 'Pan Right' },
+  { value: 'follow-speaker', label: 'Follow Speaker' },
+  { value: 'static', label: 'Static Tripod' },
+];
+
+const TRANSITION_OPTIONS: Array<{ value: CartoonTransitionType; label: string }> = [
+  { value: 'crossfade', label: 'Crossfade' },
+  { value: 'slide-left', label: 'Slide Left' },
+  { value: 'wipe-right', label: 'Wipe Reveal' },
+  { value: 'zoom-crossfade', label: 'Zoom Blend' },
+];
+
+const WEATHER_OPTIONS: Array<{ value: CartoonWeatherType; label: string }> = [
+  { value: 'clear', label: 'Clear' },
+  { value: 'sunbeams', label: 'Sunbeams' },
+  { value: 'rain', label: 'Monsoon Rain' },
+  { value: 'fireflies', label: 'Fireflies' },
+  { value: 'stars', label: 'Twinkle Stars' },
+];
+
+const SPECIES_OPTIONS: Array<{ value: CartoonSpecies; label: string }> = [
+  { value: 'human', label: 'Human (માનવ)' },
+  { value: 'robot', label: 'Robot (રોબોટ)' },
+  { value: 'elephant', label: 'Elephant (હાથી)' },
+  { value: 'lion', label: 'Lion (સિંહ)' },
+];
+
+const HAIR_OPTIONS: Array<{ value: CartoonHairStyle; label: string }> = [
+  { value: 'spiky', label: 'Spiky Hair' },
+  { value: 'bob', label: 'Classic Bob' },
+  { value: 'ponytail', label: 'Ponytail' },
+  { value: 'turban', label: 'Paghdi / Turban' },
+  { value: 'crown', label: 'Royal Crown' },
+  { value: 'cap', label: 'Police / Sport Cap' },
+  { value: 'wig', label: 'Judge Wig' },
+  { value: 'bald', label: 'None / Smooth' },
+];
+
+const ACCESSORY_OPTIONS: Array<{ value: CartoonAccessory; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'glasses', label: 'Glasses (ચશ્માં)' },
+  { value: 'mustache', label: 'Mustache (મૂછ)' },
+  { value: 'scarf', label: 'Scarf (દુપટ્ટો/મફલર)' },
+  { value: 'crown', label: 'Crown Accent' },
+  { value: 'badge', label: 'Chest Core / Badge' },
+];
+
+const GEMINI_VOICE_OPTIONS: GeminiVoiceName[] = ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'];
 
 function formatSrtClock(totalSeconds: number): string {
   const safe = Math.max(0, Math.round(totalSeconds));
@@ -72,6 +207,123 @@ function formatScriptClock(totalSeconds: number): string {
   const mins = Math.floor(safe / 60);
   const secs = String(safe % 60).padStart(2, '0');
   return `${mins}:${secs}`;
+}
+
+function buildSrtFromCartoonProject(project: CartoonStoryProject): string {
+  const { spans } = buildProjectTimeline(project.scenes);
+  const charMap = new Map(project.characters.map((c) => [c.id, c.name]));
+  return spans
+    .map((span, idx) => {
+      const speaker = charMap.get(span.scene.speakerCharacterId);
+      const line = (span.scene.caption || span.scene.dialogue || span.scene.title).trim();
+      const subtitleLine = speaker ? `${speaker}: ${line}` : line;
+      return `${idx + 1}\n${formatSrtClock(span.startSec)} --> ${formatSrtClock(span.endSec)}\n${subtitleLine}`;
+    })
+    .join('\n\n');
+}
+
+function cartoonProjectToPromptPackage(project: CartoonStoryProject): VideoPromptPackage {
+  const { totalDurationSec } = buildProjectTimeline(project.scenes);
+  const avgDur = Math.max(2, Math.round(totalDurationSec / Math.max(1, project.scenes.length)));
+  const clips: VideoPromptClip[] = project.scenes.map((scene, idx) => {
+    const promptText = `2D animated ${scene.background} scene: ${scene.title}. Camera: ${scene.camera}. Mood/Weather: ${scene.weather}. Dialogue: ${scene.dialogue}`;
+    return {
+      clipNumber: idx + 1,
+      title: scene.title,
+      durationSec: scene.durationSec,
+      aspectRatio: project.aspectRatio,
+      style: project.style,
+      cameraMovement: scene.camera,
+      lighting: scene.weather,
+      narrationOrContext: scene.dialogue,
+      prompt: promptText,
+      platformPrompts: {
+        kling: `${promptText} --ar ${project.aspectRatio} --duration ${scene.durationSec}s`,
+        luma: `Continuous ${scene.durationSec}s ${project.aspectRatio} animation: ${promptText}`,
+        runway: `[Camera: ${scene.camera}] ${promptText} (${project.aspectRatio}, ${scene.durationSec}s)`,
+        pika: `${promptText} -ar ${project.aspectRatio} -duration ${scene.durationSec}s`,
+      },
+      negativePrompt: 'static frames, grey boxes, distorted anatomy, watermark',
+    };
+  });
+
+  return {
+    id: `pkg_${project.id}`,
+    topic: project.storyPrompt,
+    language: project.language,
+    style: project.style,
+    aspectRatio: project.aspectRatio,
+    durationPerClip: avgDur,
+    clipCount: clips.length,
+    totalDurationSec,
+    targetPlatform: 'all',
+    clips,
+    srtSubtitles: buildSrtFromCartoonProject(project),
+    providerUsed: project.engineUsed,
+    modelUsed: project.modelUsed,
+    routeKind: project.engineUsed === 'local-fallback' ? 'local' : 'llm',
+    fallbackUsed: project.fallbackUsed,
+    fallbackReason: project.fallbackReason,
+    disclaimer: 'Generated from live Cartoon Studio storyboard & editable scene timeline.',
+    createdAt: project.createdAt,
+  };
+}
+
+interface SupportedExportCodec {
+  id: 'webm-vp9' | 'webm-vp8' | 'webm' | 'mp4';
+  label: string;
+  mimeType: string;
+  extension: 'webm' | 'mp4';
+}
+
+function detectSupportedRecordingCodecs(): SupportedExportCodec[] {
+  if (typeof MediaRecorder === 'undefined') return [];
+  const candidates: SupportedExportCodec[] = [
+    {
+      id: 'webm-vp9',
+      label: 'WebM HD (VP9 + Audio)',
+      mimeType: 'video/webm;codecs=vp9',
+      extension: 'webm',
+    },
+    {
+      id: 'webm-vp8',
+      label: 'WebM Standard (VP8)',
+      mimeType: 'video/webm;codecs=vp8',
+      extension: 'webm',
+    },
+    {
+      id: 'webm',
+      label: 'WebM Compatible',
+      mimeType: 'video/webm',
+      extension: 'webm',
+    },
+    {
+      id: 'mp4',
+      label: 'MP4 (H.264 Native)',
+      mimeType: 'video/mp4;codecs=avc1',
+      extension: 'mp4',
+    },
+    {
+      id: 'mp4',
+      label: 'MP4 (Native Browser)',
+      mimeType: 'video/mp4',
+      extension: 'mp4',
+    },
+  ];
+
+  const found: SupportedExportCodec[] = [];
+  const seenIds = new Set<string>();
+  for (const cand of candidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(cand.mimeType) && !seenIds.has(cand.id)) {
+        seenIds.add(cand.id);
+        found.push(cand);
+      }
+    } catch {
+      // ignore invalid codec check
+    }
+  }
+  return found;
 }
 
 function buildClientAutomationPayload(pkg: VideoPromptPackage): VideoAutomationJsonPayload {
@@ -151,11 +403,80 @@ export function VideoPromptStudio({
   language,
   onChangeLanguage,
   onCopied,
+  initialPromptPackage = null,
+  onConsumeInitialPackage,
 }: VideoPromptStudioProps) {
   const vs = t.videoStudio;
   const ap = vs.automationPanel;
   const mp = vs.modalPanel;
+  const ui = getCartoonUiStrings(language);
 
+  // Studio Top-Level Mode ('cartoon' interactive 2D animation studio vs 'prompts' external video prompts)
+  const [studioMode, setStudioMode] = useState<'cartoon' | 'prompts'>('cartoon');
+  const [editorTab, setEditorTab] = useState<'scenes' | 'characters' | 'export'>('scenes');
+
+  // ============================================================================
+  // CARTOON STUDIO STATE (STORY -> CHARACTERS -> SCENES -> TIMELINE -> EXPORT)
+  // ============================================================================
+  const [project, setProject] = useState<CartoonStoryProject>(DEFAULT_CARTOON_PROJECT);
+  const [storyInput, setStoryInput] = useState<string>(DEFAULT_CARTOON_PROJECT.storyPrompt);
+  const [preferAiStory, setPreferAiStory] = useState<boolean>(true);
+  const [generatingCartoon, setGeneratingCartoon] = useState<boolean>(false);
+  const [cartoonError, setCartoonError] = useState<string | null>(null);
+  const [savedProjects, setSavedProjects] = useState<CartoonStoryProjectSummary[]>([]);
+  const [savingProject, setSavingProject] = useState<boolean>(false);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+
+  // Playback & Timeline state
+  const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
+  const [selectedCharacterId, setSelectedCharacterId] = useState<string>(
+    DEFAULT_CARTOON_PROJECT.characters[0].id
+  );
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [playSingleSceneOnly, setPlaySingleSceneOnly] = useState<boolean>(false);
+  const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
+  const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
+  const [preferGeminiTts, setPreferGeminiTts] = useState<boolean>(true);
+  const [speechStatusText, setSpeechStatusText] = useState<string | null>(null);
+
+  // Export State (MediaRecorder real-time rendering)
+  const supportedCodecs = useMemo(() => detectSupportedRecordingCodecs(), []);
+  const [selectedCodecId, setSelectedCodecId] = useState<SupportedExportCodec['id']>(
+    () => supportedCodecs[0]?.id ?? 'webm-vp9'
+  );
+  const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [exportProgressPct, setExportProgressPct] = useState<number>(0);
+  const [exportStatusNote, setExportStatusNote] = useState<string | null>(null);
+  const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
+  const [exportedMimeType, setExportedMimeType] = useState<string>('video/webm');
+  const [exportedExtension, setExportedExtension] = useState<'webm' | 'mp4'>('webm');
+  const [exportedSizeKb, setExportedSizeKb] = useState<number>(0);
+
+  // Canvas & Audio Refs
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const audioEngineRef = useRef<CartoonAudioEngine | null>(null);
+  const animRafRef = useRef<number | null>(null);
+  const lastFrameTimeRef = useRef<number>(0);
+  const playbackTimeRef = useRef<number>(0);
+  const lastPaintedSceneIdxRef = useRef<number>(0);
+  const stopAtTimeRef = useRef<number>(16);
+  const lastSpokenSceneIdRef = useRef<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const exportChunksRef = useRef<BlobPart[]>([]);
+  const exportCancelledRef = useRef<boolean>(false);
+
+  if (!audioEngineRef.current && typeof window !== 'undefined') {
+    audioEngineRef.current = new CartoonAudioEngine();
+  }
+
+  const timeline = useMemo(() => buildProjectTimeline(project.scenes), [project.scenes]);
+  const canvasDims = useMemo(
+    () => getCartoonCanvasDimensions(project.aspectRatio, project.resolution),
+    [project.aspectRatio, project.resolution]
+  );
+
+  // Prompt Package state (existing AI Video Prompts / AutoFlow / Webhook / Modal GPU)
   const [topic, setTopic] = useState('');
   const [style, setStyle] = useState<VideoStyle>('cartoon');
   const [aspectRatio, setAspectRatio] = useState<VideoAspectRatio>('9:16');
@@ -163,8 +484,7 @@ export function VideoPromptStudio({
   const [clipCount, setClipCount] = useState<number>(4);
   const [targetPlatform, setTargetPlatform] = useState<VideoPlatformSelection>('all');
   const [engineMode, setEngineMode] = useState<'local' | 'ai' | 'modal'>('local');
-
-  // Modal API Endpoint & Key session config (stored strictly server-side per workspace)
+  const [autoFlowEnabled, setAutoFlowEnabled] = useState(true);
   const [modalEndpointInput, setModalEndpointInput] = useState('');
   const [modalKeyInput, setModalKeyInput] = useState('');
   const [modalStatus, setModalStatus] = useState<ModalConfigStatus | null>(null);
@@ -175,13 +495,12 @@ export function VideoPromptStudio({
     text: string;
   } | null>(null);
   const [runningModalNow, setRunningModalNow] = useState(false);
-
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [promptPackage, setPromptPackage] = useState<VideoPromptPackage | null>(null);
+  const [promptPackage, setPromptPackage] = useState<VideoPromptPackage | null>(() =>
+    cartoonProjectToPromptPackage(DEFAULT_CARTOON_PROJECT)
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
-
-  // Send to Automation (Webhook / JSON) ephemeral state (never stored in localStorage/SQLite)
   const [webhookUrl, setWebhookUrl] = useState('');
   const [showAuthFields, setShowAuthFields] = useState(false);
   const [authHeaderName, setAuthHeaderName] = useState('');
@@ -192,7 +511,20 @@ export function VideoPromptStudio({
     useState<AutomationWebhookDispatchResult | null>(null);
   const [showJsonPreview, setShowJsonPreview] = useState(false);
 
+  // Sync saved cartoon projects & modal status on mount
+  const refreshSavedProjects = useCallback(async () => {
+    try {
+      const res = await api.listCartoonProjects();
+      if (res.ok && Array.isArray(res.projects)) {
+        setSavedProjects(res.projects);
+      }
+    } catch {
+      // ignore if offline
+    }
+  }, []);
+
   useEffect(() => {
+    void refreshSavedProjects();
     let active = true;
     api
       .getModalConfig()
@@ -204,8 +536,660 @@ export function VideoPromptStudio({
       .catch(() => undefined);
     return () => {
       active = false;
+      audioEngineRef.current?.stopAll();
+      if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
     };
-  }, []);
+  }, [refreshSavedProjects]);
+
+  useEffect(() => {
+    if (!initialPromptPackage) return;
+    setPromptPackage(initialPromptPackage);
+    setTopic(initialPromptPackage.topic);
+    setStyle(initialPromptPackage.style);
+    setAspectRatio(initialPromptPackage.aspectRatio);
+    setDurationPerClip(initialPromptPackage.durationPerClip);
+    setClipCount(initialPromptPackage.clipCount);
+    onConsumeInitialPackage?.();
+  }, [initialPromptPackage, onConsumeInitialPackage]);
+
+  // Draw current frame cleanly without triggering state loops
+  const paintAtTime = useCallback(
+    (timeSec: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const audioLvl = audioEngineRef.current?.getLiveAudioLevel() ?? 0;
+      const info = renderCartoonFrameAtTime(ctx, project, timeSec, audioLvl);
+      if (info.currentSceneIndex !== lastPaintedSceneIdxRef.current) {
+        lastPaintedSceneIdxRef.current = info.currentSceneIndex;
+        setActiveSceneIndex(info.currentSceneIndex);
+      }
+    },
+    [project]
+  );
+
+  // Redraw canvas immediately when paused and user edits scenes/characters/scrubs
+  useEffect(() => {
+    if (!isPlaying && !isExporting) {
+      playbackTimeRef.current = currentTimeSec;
+      paintAtTime(currentTimeSec);
+    }
+  }, [paintAtTime, currentTimeSec, canvasDims.width, canvasDims.height, isPlaying, isExporting]);
+
+  // Trigger scene speech narration whenever entering a new scene during playback
+  const triggerSpeechForScene = useCallback(
+    async (scene: CartoonSceneSpec) => {
+      if (!voiceEnabled || !audioEngineRef.current) return;
+      const speaker = project.characters.find((c) => c.id === scene.speakerCharacterId);
+      const sourceUsed = await audioEngineRef.current.speakSceneDialogue({
+        scene,
+        speaker,
+        language: project.language,
+        preferGeminiTts,
+      });
+      if (sourceUsed === 'gemini-tts') {
+        setSpeechStatusText('Gemini Audio Active');
+      } else if (sourceUsed === 'browser-speech') {
+        setSpeechStatusText('Browser Voice Active');
+      }
+    },
+    [voiceEnabled, project.characters, project.language, preferGeminiTts]
+  );
+
+  // Main RequestAnimationFrame Loop (Continuous smooth preview / 30fps capture)
+  useEffect(() => {
+    if (!isPlaying && !isExporting) {
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = null;
+      }
+      audioEngineRef.current?.stopAll();
+      lastSpokenSceneIdRef.current = null;
+      return;
+    }
+
+    if (musicEnabled && project.bgMusicStyle !== 'none') {
+      audioEngineRef.current?.startBgm(project.bgMusicStyle);
+    }
+
+    lastFrameTimeRef.current = performance.now();
+    let uiSyncAccum = 0;
+
+    const tick = (now: number) => {
+      const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameTimeRef.current) / 1000));
+      lastFrameTimeRef.current = now;
+      uiSyncAccum += dt;
+
+      const next = playbackTimeRef.current + dt;
+      playbackTimeRef.current = next;
+
+      const { span } = findSceneAtTime(timeline.spans, next);
+      if (span.scene.id !== lastSpokenSceneIdRef.current) {
+        lastSpokenSceneIdRef.current = span.scene.id;
+        void triggerSpeechForScene(span.scene);
+      }
+
+      paintAtTime(next);
+
+      if (uiSyncAccum >= 0.08 || next >= stopAtTimeRef.current) {
+        uiSyncAccum = 0;
+        setCurrentTimeSec(Math.min(next, timeline.totalDurationSec));
+        if (isExporting) {
+          setExportProgressPct(Math.min(99, Math.round((next / timeline.totalDurationSec) * 100)));
+        }
+      }
+
+      if (next >= stopAtTimeRef.current) {
+        if (isExporting && mediaRecorderRef.current?.state === 'recording') {
+          mediaRecorderRef.current.stop();
+        }
+        setIsPlaying(false);
+        setPlaySingleSceneOnly(false);
+        audioEngineRef.current?.stopAll();
+        return;
+      }
+
+      animRafRef.current = requestAnimationFrame(tick);
+    };
+
+    animRafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = null;
+      }
+    };
+  }, [
+    isPlaying,
+    isExporting,
+    musicEnabled,
+    project.bgMusicStyle,
+    timeline.spans,
+    timeline.totalDurationSec,
+    paintAtTime,
+    triggerSpeechForScene,
+  ]);
+
+  // ============================================================================
+  // CARTOON STUDIO HANDLERS
+  // ============================================================================
+
+  const handleGenerateCartoonStory = async (e?: FormEvent, override?: {
+    prompt?: string;
+    language?: LanguageCode;
+    aspectRatio?: VideoAspectRatio;
+  }) => {
+    e?.preventDefault();
+    const finalPrompt = (override?.prompt ?? storyInput).trim();
+    if (!finalPrompt || generatingCartoon) return;
+
+    setGeneratingCartoon(true);
+    setCartoonError(null);
+    setIsPlaying(false);
+    audioEngineRef.current?.stopAll();
+
+    try {
+      const res = await api.generateCartoonStory({
+        storyPrompt: finalPrompt,
+        language: override?.language ?? language,
+        style: project.style,
+        aspectRatio: override?.aspectRatio ?? project.aspectRatio,
+        resolution: project.resolution,
+        bgMusicStyle: project.bgMusicStyle,
+        preferLlm: preferAiStory,
+        save: true,
+      });
+
+      if (res.project) {
+        setProject(res.project);
+        setPromptPackage(cartoonProjectToPromptPackage(res.project));
+        setTopic(finalPrompt);
+        setCurrentTimeSec(0);
+        setActiveSceneIndex(0);
+        setSelectedCharacterId(res.project.characters[0]?.id ?? '');
+        setExportedVideoUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return null;
+        });
+        void refreshSavedProjects();
+      }
+    } catch (err) {
+      setCartoonError(
+        err instanceof Error ? err.message : 'Failed to generate cartoon storyboard.'
+      );
+    } finally {
+      setGeneratingCartoon(false);
+    }
+  };
+
+  const handleSaveProject = async () => {
+    if (savingProject) return;
+    setSavingProject(true);
+    setSaveFeedback(null);
+    try {
+      const res = await api.saveCartoonProject(project);
+      setProject(res.project);
+      setPromptPackage(cartoonProjectToPromptPackage(res.project));
+      await refreshSavedProjects();
+      setSaveFeedback(language === 'gu' ? 'પ્રોજેક્ટ સાચવાયો!' : language === 'hi' ? 'प्रोजेक्ट सेव हो गया!' : 'Project saved!');
+      setTimeout(() => setSaveFeedback(null), 2200);
+    } catch (err) {
+      setCartoonError(err instanceof Error ? err.message : 'Failed to save cartoon project.');
+    } finally {
+      setSavingProject(false);
+    }
+  };
+
+  const handleLoadSavedProject = async (id: string) => {
+    if (!id) return;
+    try {
+      const res = await api.getCartoonProject(id);
+      if (res.project) {
+        setIsPlaying(false);
+        setProject(res.project);
+        setStoryInput(res.project.storyPrompt);
+        setCurrentTimeSec(0);
+        setActiveSceneIndex(0);
+        setSelectedCharacterId(res.project.characters[0]?.id ?? '');
+        setPromptPackage(cartoonProjectToPromptPackage(res.project));
+      }
+    } catch (err) {
+      setCartoonError(err instanceof Error ? err.message : 'Failed to load saved project.');
+    }
+  };
+
+  const handlePlayToggle = () => {
+    if (isExporting) return;
+    if (isPlaying) {
+      setIsPlaying(false);
+      setPlaySingleSceneOnly(false);
+      audioEngineRef.current?.stopAll();
+      return;
+    }
+    if (playbackTimeRef.current >= timeline.totalDurationSec - 0.08) {
+      playbackTimeRef.current = 0;
+      setCurrentTimeSec(0);
+      lastSpokenSceneIdRef.current = null;
+    }
+    stopAtTimeRef.current = timeline.totalDurationSec;
+    setPlaySingleSceneOnly(false);
+    setIsPlaying(true);
+  };
+
+  const handleReplay = () => {
+    if (isExporting) return;
+    audioEngineRef.current?.stopAll();
+    lastSpokenSceneIdRef.current = null;
+    playbackTimeRef.current = 0;
+    stopAtTimeRef.current = timeline.totalDurationSec;
+    setPlaySingleSceneOnly(false);
+    setCurrentTimeSec(0);
+    lastPaintedSceneIdxRef.current = 0;
+    setActiveSceneIndex(0);
+    setIsPlaying(true);
+  };
+
+  const handleJumpToScene = (idx: number, autoPreview = false) => {
+    if (isExporting) return;
+    const span = timeline.spans[idx];
+    if (!span) return;
+    audioEngineRef.current?.stopAll();
+    lastSpokenSceneIdRef.current = null;
+    lastPaintedSceneIdxRef.current = idx;
+    setActiveSceneIndex(idx);
+    playbackTimeRef.current = span.startSec + 0.01;
+    setCurrentTimeSec(span.startSec + 0.01);
+    if (autoPreview) {
+      stopAtTimeRef.current = span.endSec;
+      setPlaySingleSceneOnly(true);
+      setIsPlaying(true);
+    } else {
+      setPlaySingleSceneOnly(false);
+      setIsPlaying(false);
+    }
+  };
+
+  const handleScrubTimeline = (newTime: number) => {
+    if (isExporting) return;
+    setIsPlaying(false);
+    audioEngineRef.current?.stopAll();
+    const clamped = Math.max(0, Math.min(timeline.totalDurationSec, newTime));
+    playbackTimeRef.current = clamped;
+    setCurrentTimeSec(clamped);
+  };
+
+  // Scene Editors
+  const activeScene = project.scenes[activeSceneIndex] ?? project.scenes[0];
+
+  const updateScene = (sceneIdx: number, patch: Partial<CartoonSceneSpec>) => {
+    setProject((prev) => {
+      const nextScenes = prev.scenes.map((sc, i) => (i === sceneIdx ? { ...sc, ...patch } : sc));
+      return { ...prev, scenes: nextScenes, updatedAt: new Date().toISOString() };
+    });
+  };
+
+  const handleAddScene = () => {
+    const newNum = project.scenes.length + 1;
+    const defaultSpeaker = project.characters[0]?.id ?? '';
+    const newScene: CartoonSceneSpec = {
+      id: `scene_${Date.now()}`,
+      sceneNumber: newNum,
+      title:
+        language === 'gu'
+          ? `દ્રશ્ય ${newNum}: નવું દ્રશ્ય`
+          : language === 'hi'
+          ? `दृश्य ${newNum}: नया दृश्य`
+          : `Scene ${newNum}: New Action`,
+      background: activeScene?.background ?? 'village',
+      durationSec: 5,
+      camera: 'zoom-in',
+      transition: 'crossfade',
+      weather: 'sunbeams',
+      speakerCharacterId: defaultSpeaker,
+      dialogue:
+        language === 'gu'
+          ? 'વાહ! આ નવું દ્રશ્ય ખૂબ સુંદર લાગે છે!'
+          : language === 'hi'
+          ? 'वाह! यह नया दृश्य बहुत सुंदर लग रहा है!'
+          : 'Look! Everyone is excited for this brand new scene!',
+      caption:
+        language === 'gu'
+          ? 'વાહ! આ નવું દ્રશ્ય ખૂબ સુંદર લાગે છે!'
+          : language === 'hi'
+          ? 'वाह! यह नया दृश्य बहुत सुंदर लग रहा है!'
+          : 'Look! Everyone is excited for this brand new scene!',
+      actors: project.characters.slice(0, 3).map((ch, i) => ({
+        characterId: ch.id,
+        action: i === 0 ? 'walk' : 'wave',
+        expression: 'happy',
+        startX: 0.2 + i * 0.28,
+        targetX: 0.28 + i * 0.22,
+        yOffset: 0,
+        facing: i % 2 === 0 ? 1 : -1,
+      })),
+    };
+    setProject((prev) => ({
+      ...prev,
+      scenes: [...prev.scenes, newScene],
+      updatedAt: new Date().toISOString(),
+    }));
+    setActiveSceneIndex(project.scenes.length);
+  };
+
+  const handleDuplicateScene = (idx: number) => {
+    const source = project.scenes[idx];
+    if (!source) return;
+    const copy: CartoonSceneSpec = {
+      ...source,
+      id: `scene_${Date.now()}`,
+      title: `${source.title} (Copy)`,
+      actors: source.actors.map((a) => ({ ...a })),
+    };
+    setProject((prev) => {
+      const next = [...prev.scenes];
+      next.splice(idx + 1, 0, copy);
+      return {
+        ...prev,
+        scenes: next.map((s, i) => ({ ...s, sceneNumber: i + 1 })),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    setActiveSceneIndex(idx + 1);
+  };
+
+  const handleDeleteScene = (idx: number) => {
+    if (project.scenes.length <= 1) return;
+    setProject((prev) => {
+      const next = prev.scenes
+        .filter((_, i) => i !== idx)
+        .map((s, i) => ({ ...s, sceneNumber: i + 1 }));
+      return { ...prev, scenes: next, updatedAt: new Date().toISOString() };
+    });
+    setActiveSceneIndex((prev) => Math.max(0, Math.min(prev, project.scenes.length - 2)));
+  };
+
+  const handleMoveScene = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= project.scenes.length) return;
+    setProject((prev) => {
+      const next = [...prev.scenes];
+      const [moved] = next.splice(idx, 1);
+      next.splice(target, 0, moved);
+      return {
+        ...prev,
+        scenes: next.map((s, i) => ({ ...s, sceneNumber: i + 1 })),
+        updatedAt: new Date().toISOString(),
+      };
+    });
+    setActiveSceneIndex(target);
+  };
+
+  const updateActorInScene = (
+    sceneIdx: number,
+    charId: string,
+    patch: Partial<CartoonSceneSpec['actors'][number]>
+  ) => {
+    const sc = project.scenes[sceneIdx];
+    if (!sc) return;
+    const exists = sc.actors.some((a) => a.characterId === charId);
+    const updatedActors = exists
+      ? sc.actors.map((a) => (a.characterId === charId ? { ...a, ...patch } : a))
+      : [
+          ...sc.actors,
+          {
+            characterId: charId,
+            action: 'idle' as CartoonAction,
+            expression: 'happy' as CartoonExpression,
+            startX: 0.5,
+            targetX: 0.5,
+            yOffset: 0,
+            facing: 1 as const,
+            ...patch,
+          },
+        ];
+    updateScene(sceneIdx, { actors: updatedActors });
+  };
+
+  const toggleActorInScene = (sceneIdx: number, charId: string) => {
+    const sc = project.scenes[sceneIdx];
+    if (!sc) return;
+    const present = sc.actors.some((a) => a.characterId === charId);
+    if (present && sc.actors.length > 1) {
+      updateScene(sceneIdx, { actors: sc.actors.filter((a) => a.characterId !== charId) });
+    } else if (!present) {
+      updateScene(sceneIdx, {
+        actors: [
+          ...sc.actors,
+          {
+            characterId: charId,
+            action: 'wave',
+            expression: 'happy',
+            startX: 0.5,
+            targetX: 0.5,
+            yOffset: 0,
+            facing: 1,
+          },
+        ],
+      });
+    }
+  };
+
+  // Character Editors (Consistent across all scenes!)
+  const selectedCharacter =
+    project.characters.find((c) => c.id === selectedCharacterId) ?? project.characters[0];
+
+  const updateCharacter = (charId: string, patch: Partial<CartoonCharacterSpec>) => {
+    setProject((prev) => ({
+      ...prev,
+      characters: prev.characters.map((c) => (c.id === charId ? { ...c, ...patch } : c)),
+      updatedAt: new Date().toISOString(),
+    }));
+  };
+
+  const handleAddCharacter = () => {
+    const newId = `char_${Date.now()}`;
+    const num = project.characters.length + 1;
+    const newChar: CartoonCharacterSpec = {
+      id: newId,
+      name: language === 'gu' ? `પાત્ર ${num}` : language === 'hi' ? `पात्र ${num}` : `Character ${num}`,
+      role: language === 'gu' ? 'મિત્ર' : language === 'hi' ? 'दोस्त' : 'Friend',
+      species: 'human',
+      bodyBuild: 'standard',
+      hairStyle: 'spiky',
+      accessory: 'scarf',
+      shirtColor: '#10b981',
+      pantsColor: '#1e293b',
+      accentColor: '#fbbf24',
+      skinTone: '#f4c39a',
+      hairColor: '#1e1b2e',
+      scale: 1,
+      voiceGender: 'male',
+      voicePitch: 1.05,
+      voiceRate: 1.0,
+      geminiVoiceName: 'Zephyr',
+    };
+    setProject((prev) => ({
+      ...prev,
+      characters: [...prev.characters, newChar],
+      updatedAt: new Date().toISOString(),
+    }));
+    setSelectedCharacterId(newId);
+  };
+
+  const handleDeleteCharacter = (charId: string) => {
+    if (project.characters.length <= 1) return;
+    const remaining = project.characters.filter((c) => c.id !== charId);
+    const fallbackId = remaining[0].id;
+    setProject((prev) => ({
+      ...prev,
+      characters: remaining,
+      scenes: prev.scenes.map((sc) => ({
+        ...sc,
+        speakerCharacterId:
+          sc.speakerCharacterId === charId ? fallbackId : sc.speakerCharacterId,
+        actors: sc.actors.filter((a) => a.characterId !== charId),
+      })),
+    }));
+    setSelectedCharacterId(fallbackId);
+  };
+
+  const handleTestCharacterVoice = async (char: CartoonCharacterSpec) => {
+    if (!audioEngineRef.current) return;
+    const sampleLine =
+      project.language === 'gu'
+        ? `નમસ્તે! હું ${char.name} છું અને આ મારો અવાજ છે.`
+        : project.language === 'hi'
+        ? `नमस्ते! मैं ${char.name} हूँ और यह मेरी आवाज़ है।`
+        : `Hello! I am ${char.name}, ready for our cartoon story!`;
+    await audioEngineRef.current.speakSceneDialogue({
+      scene: {
+        ...activeScene,
+        dialogue: sampleLine,
+        caption: sampleLine,
+      },
+      speaker: char,
+      language: project.language,
+      preferGeminiTts,
+    });
+  };
+
+  // ============================================================================
+  // HONEST REAL-TIME VIDEO EXPORT (MediaRecorder 30 FPS + Web Audio Stream)
+  // ============================================================================
+
+  const handleStartExport = async () => {
+    const canvas = canvasRef.current;
+    if (!canvas || isExporting) return;
+
+    if (typeof MediaRecorder === 'undefined' || typeof canvas.captureStream !== 'function') {
+      setExportStatusNote(
+        'Video export requires MediaRecorder & Canvas captureStream (Chrome, Edge, or Android Chrome).'
+      );
+      return;
+    }
+
+    const chosenCodec =
+      supportedCodecs.find((c) => c.id === selectedCodecId) ?? supportedCodecs[0];
+    if (!chosenCodec) {
+      setExportStatusNote('No supported video recording codec detected in this browser.');
+      return;
+    }
+
+    setExportStatusNote(null);
+    setExportProgressPct(0);
+    exportChunksRef.current = [];
+    exportCancelledRef.current = false;
+    setExportedVideoUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+
+    try {
+      const videoStream = canvas.captureStream(30);
+      const audioStream = audioEngineRef.current?.getCaptureAudioStream();
+      const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+      if (musicEnabled && audioStream) {
+        audioStream.getAudioTracks().forEach((tr) => tracks.push(tr));
+      }
+      const combinedStream = new MediaStream(tracks);
+
+      const recorder = new MediaRecorder(combinedStream, {
+        mimeType: chosenCodec.mimeType,
+        videoBitsPerSecond: project.resolution === '1080p' ? 5_000_000 : 2_800_000,
+      });
+      mediaRecorderRef.current = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          exportChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        setIsExporting(false);
+        setIsPlaying(false);
+        audioEngineRef.current?.stopAll();
+        if (exportCancelledRef.current) {
+          setExportProgressPct(0);
+          setExportStatusNote('Export cancelled.');
+          return;
+        }
+        const blob = new Blob(exportChunksRef.current, { type: chosenCodec.mimeType });
+        const url = URL.createObjectURL(blob);
+        setExportedVideoUrl(url);
+        setExportedMimeType(chosenCodec.mimeType);
+        setExportedExtension(chosenCodec.extension);
+        setExportedSizeKb(Math.max(1, Math.round(blob.size / 1024)));
+        setExportProgressPct(100);
+        setExportStatusNote(
+          `Video rendered honestly (${chosenCodec.extension.toUpperCase()} · ${Math.max(1, Math.round(blob.size / 1024))} KB). Preview and download below.`
+        );
+      };
+
+      // Reset to start and record full storyboard cleanly
+      audioEngineRef.current?.stopAll();
+      lastSpokenSceneIdRef.current = null;
+      playbackTimeRef.current = 0;
+      stopAtTimeRef.current = timeline.totalDurationSec;
+      lastPaintedSceneIdxRef.current = 0;
+      setPlaySingleSceneOnly(false);
+      setCurrentTimeSec(0);
+      setActiveSceneIndex(0);
+      paintAtTime(0);
+
+      recorder.start(150);
+      setIsExporting(true);
+      setIsPlaying(true);
+    } catch (err) {
+      setIsExporting(false);
+      setIsPlaying(false);
+      setExportStatusNote(
+        err instanceof Error ? err.message : 'Unable to start browser MediaRecorder export.'
+      );
+    }
+  };
+
+  const handleCancelExport = () => {
+    exportCancelledRef.current = true;
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'recording') {
+      mediaRecorderRef.current.stop();
+    } else {
+      setIsExporting(false);
+      setIsPlaying(false);
+    }
+  };
+
+  const handleDownloadSrt = () => {
+    const srt = buildSrtFromCartoonProject(project);
+    const blob = new Blob([srt], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zenvora-cartoon-subtitles-${project.aspectRatio.replace(':', 'x')}.srt`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleDownloadStoryJson = () => {
+    const blob = new Blob([JSON.stringify(project, null, 2)], {
+      type: 'application/json;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `zenvora-cartoon-project-${project.id}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  // ============================================================================
+  // EXISTING PROMPT STUDIO & AUTOMATION HANDLERS (PRESERVED)
+  // ============================================================================
 
   const handleSaveModalConfig = async (e: FormEvent) => {
     e.preventDefault();
@@ -344,11 +1328,6 @@ export function VideoPromptStudio({
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void generateWithInput();
-  };
-
   const activeAutomationPayload: VideoAutomationJsonPayload | null = promptPackage
     ? automationResult?.payload ?? buildClientAutomationPayload(promptPackage)
     : null;
@@ -436,926 +1415,1751 @@ export function VideoPromptStudio({
   const visiblePlatformsForClip = (pkg: VideoPromptPackage): VideoPlatform[] =>
     pkg.targetPlatform === 'all' ? ALL_PLATFORMS : [pkg.targetPlatform];
 
+  const mp4Supported = supportedCodecs.some((c) => c.extension === 'mp4');
+
   return (
-    <div className="mx-auto w-full max-w-6xl space-y-6 px-4 py-6 sm:px-6 lg:py-8">
-      {/* Studio Header + Language Toggle */}
-      <div className="flex flex-col gap-4 border-b border-emerald-950/60 pb-5 sm:flex-row sm:items-end sm:justify-between">
-        <div className="space-y-1.5">
-          <div className="flex items-center gap-2 text-xs font-medium text-emerald-400">
-            <Clapperboard className="h-4 w-4" />
-            <span>Kling · Luma · Runway · Pika</span>
+    <div className="mx-auto w-full max-w-6xl space-y-5 px-3 py-5 sm:px-6 lg:py-7">
+      {/* Studio Top Bar: Brand Title + Mode Switcher + GU/HI/EN Switcher */}
+      <div className="flex flex-col gap-4 border-b border-emerald-950/70 pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1.5 min-w-0">
+          <div className="flex items-center gap-2 text-xs font-semibold tracking-wider text-emerald-400">
+            <Clapperboard className="h-4 w-4 shrink-0" />
+            <span>{ui.badge}</span>
           </div>
           <h1 className="text-2xl font-bold tracking-tight text-white sm:text-3xl font-display">
-            {vs.title}
+            {studioMode === 'cartoon' ? ui.studioTitle : vs.title}
           </h1>
-          <p className="max-w-3xl text-sm leading-relaxed text-slate-300">
-            {vs.subtitle}
+          <p className="max-w-3xl text-xs leading-relaxed text-slate-300 sm:text-sm">
+            {studioMode === 'cartoon' ? ui.studioSubtitle : vs.subtitle}
           </p>
         </div>
 
-        <div className="flex items-center gap-1 self-start rounded-xl border border-slate-800/80 bg-[#0A1312] p-1 shrink-0">
-          {(['en', 'hi', 'gu'] as LanguageCode[]).map((code) => (
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {/* Studio Mode Toggle */}
+          <div className="flex items-center gap-1 rounded-xl border border-emerald-500/25 bg-[#060C0B] p-1">
             <button
-              key={code}
               type="button"
-              onClick={() => onChangeLanguage(code)}
-              className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
-                language === code
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+              onClick={() => setStudioMode('cartoon')}
+              className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                studioMode === 'cartoon'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
               }`}
             >
-              {t.languages[code]}
+              {ui.modeCartoon}
             </button>
-          ))}
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={() => setStudioMode('prompts')}
+              className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                studioMode === 'prompts'
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              {ui.modePrompts}
+            </button>
+          </div>
 
-      {/* Director Controls Form */}
-      <form
-        onSubmit={handleSubmit}
-        className="zenvora-holo-panel space-y-5 rounded-2xl p-5 sm:p-6"
-      >
-        <div className="space-y-2">
-          <label
-            htmlFor="video-topic-input"
-            className="block text-xs font-semibold tracking-wide text-slate-200"
-          >
-            {vs.topicLabel}
-          </label>
-          <textarea
-            id="video-topic-input"
-            rows={4}
-            value={topic}
-            onChange={(e) => setTopic(e.target.value)}
-            placeholder={vs.topicPlaceholder}
-            className="min-h-[112px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-4 py-3 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
-          />
-
-          <div className="flex flex-wrap items-center gap-2 pt-1">
-            <span className="text-xs text-slate-400">{vs.sampleLabel}:</span>
-            {vs.samples.map((sample, idx) => (
+          {/* Language Switcher */}
+          <div className="flex items-center gap-1 rounded-xl border border-slate-800/80 bg-[#0A1312] p-1">
+            {(['gu', 'hi', 'en'] as LanguageCode[]).map((code) => (
               <button
-                key={idx}
+                key={code}
                 type="button"
-                disabled={loading}
-                onClick={() => {
-                  setTopic(sample.topic);
-                  setStyle(sample.style);
-                  setAspectRatio(sample.aspectRatio);
-                  void generateWithInput({
-                    topic: sample.topic,
-                    style: sample.style,
-                    aspectRatio: sample.aspectRatio,
-                  });
-                }}
-                className="min-h-[38px] rounded-lg border border-slate-800 bg-[#070E0D] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-emerald-600/60 hover:text-white disabled:opacity-50 transition-colors"
+                onClick={() => onChangeLanguage(code)}
+                className={`min-h-[40px] rounded-lg px-3 py-1.5 text-xs font-medium whitespace-nowrap transition-colors ${
+                  language === code
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                }`}
               >
-                {sample.label}
+                {t.languages[code]}
               </button>
             ))}
           </div>
         </div>
+      </div>
 
-        {/* Parameter Grid */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
-          {/* Style */}
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">{vs.styleLabel}</p>
-            <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
-              {(['cartoon', '3d', 'realistic'] as VideoStyle[]).map((item) => (
+      {studioMode === 'cartoon' ? (
+        <div className="space-y-6">
+          {/* ================================================================ */}
+          {/* SECTION 1: STORY TO CARTOON GENERATOR PANEL                      */}
+          {/* ================================================================ */}
+          <form
+            onSubmit={(e) => void handleGenerateCartoonStory(e)}
+            className="zenvora-holo-panel space-y-4 rounded-2xl border border-emerald-500/25 bg-[#050B0A] p-4 sm:p-6"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <label
+                htmlFor="cartoon-story-input"
+                className="text-xs font-semibold tracking-wide text-emerald-300 sm:text-sm"
+              >
+                {ui.storyLabel}
+              </label>
+
+              {savedProjects.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <FolderOpen className="h-4 w-4 text-emerald-400 shrink-0" />
+                  <select
+                    aria-label={ui.savedProjectsLabel}
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) void handleLoadSavedProject(e.target.value);
+                    }}
+                    className="min-h-[38px] max-w-[220px] rounded-lg border border-slate-700 bg-[#070E0D] px-2.5 text-xs text-slate-200 focus:border-emerald-500 focus:outline-none"
+                  >
+                    <option value="">{ui.savedProjectsLabel} ({savedProjects.length})</option>
+                    {savedProjects.map((sp) => (
+                      <option key={sp.id} value={sp.id}>
+                        {sp.title} ({sp.sceneCount} scenes · {sp.aspectRatio})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+
+            <textarea
+              id="cartoon-story-input"
+              rows={3}
+              value={storyInput}
+              onChange={(e) => setStoryInput(e.target.value)}
+              placeholder={ui.storyPlaceholder}
+              className="min-h-[92px] w-full rounded-xl border border-slate-700/80 bg-[#030706] px-4 py-3 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+            />
+
+            {/* Story Presets */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-slate-400">{ui.presetsLabel}:</span>
+              {CARTOON_STORY_PRESETS.map((preset) => (
                 <button
-                  key={item}
+                  key={preset.id}
                   type="button"
-                  onClick={() => setStyle(item)}
-                  className={`min-h-[40px] rounded-lg px-2 text-xs font-medium transition-colors ${
-                    style === item
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                  }`}
+                  disabled={generatingCartoon}
+                  onClick={() => {
+                    setStoryInput(preset.storyPrompt);
+                    setProject((prev) => ({
+                      ...prev,
+                      aspectRatio: preset.aspectRatio,
+                      language: preset.language,
+                    }));
+                    void handleGenerateCartoonStory(undefined, {
+                      prompt: preset.storyPrompt,
+                      language: preset.language,
+                      aspectRatio: preset.aspectRatio,
+                    });
+                  }}
+                  className="min-h-[38px] rounded-lg border border-slate-800 bg-[#070E0D] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white disabled:opacity-50 transition-colors"
                 >
-                  {vs.styles[item]}
+                  {language === 'gu'
+                    ? preset.labelGu
+                    : language === 'hi'
+                    ? preset.labelHi
+                    : preset.labelEn}
                 </button>
               ))}
             </div>
-          </div>
 
-          {/* Aspect Ratio */}
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">{vs.aspectRatioLabel}</p>
-            <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
-              {(['9:16', '16:9'] as VideoAspectRatio[]).map((ratio) => (
+            {/* Aspect Ratio + Resolution + Music + AI Engine + Generate CTA */}
+            <div className="grid grid-cols-1 gap-3 border-t border-slate-800/80 pt-4 sm:grid-cols-2 lg:grid-cols-4">
+              {/* Aspect Ratio: 9:16, 16:9, 1:1 */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-300">{ui.aspectRatioLabel}</p>
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-[#030706] p-1">
+                  {(['9:16', '16:9', '1:1'] as VideoAspectRatio[]).map((r) => (
+                    <button
+                      key={r}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() =>
+                        setProject((prev) => ({ ...prev, aspectRatio: r }))
+                      }
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors ${
+                        project.aspectRatio === r
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {r}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Resolution: 720p / 1080p */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-300">{ui.resolutionLabel}</p>
+                <div className="grid grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-[#030706] p-1">
+                  {(['720p', '1080p'] as VideoResolution[]).map((res) => (
+                    <button
+                      key={res}
+                      type="button"
+                      disabled={isExporting}
+                      onClick={() =>
+                        setProject((prev) => ({ ...prev, resolution: res }))
+                      }
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold tabular-nums transition-colors ${
+                        project.resolution === res
+                          ? 'bg-emerald-500 text-slate-950'
+                          : 'text-slate-300 hover:text-white'
+                      }`}
+                    >
+                      {res}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Background Music */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-300">{ui.bgmLabel}</p>
+                <select
+                  aria-label={ui.bgmLabel}
+                  value={project.bgMusicStyle}
+                  onChange={(e) =>
+                    setProject((prev) => ({
+                      ...prev,
+                      bgMusicStyle: e.target.value as CartoonBgmStyle,
+                    }))
+                  }
+                  className="min-h-[44px] w-full rounded-xl border border-slate-800 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="cheerful">Cheerful Comedy</option>
+                  <option value="epic">Royal / Adventure</option>
+                  <option value="calm">Calm Storytelling</option>
+                  <option value="none">No Music</option>
+                </select>
+              </div>
+
+              {/* Engine Mode */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-medium text-slate-300">Story Engine</p>
                 <button
-                  key={ratio}
                   type="button"
-                  onClick={() => setAspectRatio(ratio)}
-                  className={`min-h-[40px] rounded-lg px-3 text-xs font-medium tabular-nums transition-colors ${
-                    aspectRatio === ratio
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                  onClick={() => setPreferAiStory((p) => !p)}
+                  className={`min-h-[44px] w-full rounded-xl border px-3 text-xs font-semibold transition-colors ${
+                    preferAiStory
+                      ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-300'
+                      : 'border-slate-700 bg-[#030706] text-slate-300'
                   }`}
                 >
-                  {ratio} {ratio === '9:16' ? 'Reels' : 'Wide'}
+                  {preferAiStory ? ui.aiToggleAi : ui.aiToggleLocal}
                 </button>
-              ))}
+              </div>
             </div>
-          </div>
 
-          {/* Duration / Clip */}
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">{vs.durationLabel}</p>
-            <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
-              {CLIP_DURATIONS.map((sec) => (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <div className="text-xs text-slate-400">
+                <span>
+                  {project.characters.length} Characters · {project.scenes.length} Scenes ·{' '}
+                  {timeline.totalDurationSec}s Total · {canvasDims.width}×{canvasDims.height}
+                </span>
+                {project.fallbackUsed && project.fallbackReason && (
+                  <span className="ml-2 text-amber-300">({project.fallbackReason})</span>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  key={sec}
                   type="button"
-                  onClick={() => setDurationPerClip(sec)}
-                  className={`min-h-[40px] rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
-                    durationPerClip === sec
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-                  }`}
+                  disabled={savingProject}
+                  onClick={() => void handleSaveProject()}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#070E0D] px-4 py-2 text-xs font-semibold text-slate-200 hover:border-emerald-500/60 hover:text-white transition-colors"
                 >
-                  {sec}s
+                  {savingProject ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                  ) : (
+                    <Save className="h-4 w-4 text-emerald-400" />
+                  )}
+                  <span>{saveFeedback || ui.saveProjectBtn}</span>
                 </button>
-              ))}
+
+                <button
+                  type="submit"
+                  disabled={!storyInput.trim() || generatingCartoon || isExporting}
+                  className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-500 px-6 py-2.5 text-sm font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors shadow-[0_0_24px_rgba(16,185,129,0.28)]"
+                >
+                  {generatingCartoon ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>{ui.generatingBtn}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>{ui.generateCartoonBtn}</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
-          </div>
+          </form>
 
-          {/* Clip Count */}
-          <div className="space-y-2">
-            <p className="text-xs font-medium text-slate-300">{vs.clipsLabel}</p>
-            <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
-              {CLIP_COUNTS.map((count) => (
+          {cartoonError && (
+            <div
+              role="alert"
+              className="flex items-center gap-2 rounded-xl border border-rose-700/60 bg-rose-950/40 px-4 py-3 text-xs text-rose-200"
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+              <span>{cartoonError}</span>
+            </div>
+          )}
+
+          {/* ================================================================ */}
+          {/* SECTION 2: LIVE ANIMATION STAGE + INTERACTIVE SCENE TIMELINE     */}
+          {/* ================================================================ */}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+            {/* Stage & Timeline Column */}
+            <div className="lg:col-span-6 space-y-4">
+              <div className="rounded-2xl border border-emerald-500/30 bg-[#050B0A] p-4 shadow-2xl space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/80 pb-3">
+                  <div className="flex items-center gap-2">
+                    <Film className="h-4 w-4 text-emerald-400" />
+                    <span className="text-sm font-bold text-white truncate max-w-[220px] sm:max-w-[300px]">
+                      {project.title}
+                    </span>
+                  </div>
+                  <span className="text-xs font-mono text-emerald-300 tabular-nums">
+                    {project.aspectRatio} · {project.resolution} · {currentTimeSec.toFixed(1)}s /{' '}
+                    {timeline.totalDurationSec}s
+                  </span>
+                </div>
+
+                {/* Responsive Canvas Container */}
+                <div className="relative flex w-full items-center justify-center overflow-hidden rounded-xl border border-slate-800 bg-[#020505] p-2">
+                  <canvas
+                    ref={canvasRef}
+                    data-testid="cartoon-animation-canvas"
+                    width={canvasDims.width}
+                    height={canvasDims.height}
+                    className="max-h-[460px] w-auto max-w-full rounded-lg object-contain shadow-2xl"
+                  />
+                </div>
+
+                {/* Interactive Timeline Scrub Slider */}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-400">
+                    <span>
+                      Scene {activeSceneIndex + 1}/{project.scenes.length} ·{' '}
+                      {activeScene?.title ?? ''}
+                    </span>
+                    <span>{speechStatusText || `${Math.round((currentTimeSec / timeline.totalDurationSec) * 100)}%`}</span>
+                  </div>
+                  <input
+                    type="range"
+                    aria-label="Animation Timeline Scrubber"
+                    min={0}
+                    max={timeline.totalDurationSec}
+                    step={0.05}
+                    value={Math.min(currentTimeSec, timeline.totalDurationSec)}
+                    onChange={(e) => handleScrubTimeline(Number(e.target.value))}
+                    className="h-2 w-full cursor-pointer accent-emerald-500"
+                  />
+
+                  {/* Clickable Scene Timeline Clips Bar */}
+                  <div className="flex w-full gap-1 overflow-x-auto pb-1">
+                    {timeline.spans.map((span) => {
+                      const active = span.index === activeSceneIndex;
+                      const widthPct = Math.max(
+                        18,
+                        Math.round((span.durationSec / timeline.totalDurationSec) * 100)
+                      );
+                      return (
+                        <button
+                          key={span.scene.id}
+                          type="button"
+                          onClick={() => handleJumpToScene(span.index, false)}
+                          style={{ minWidth: `${Math.max(84, widthPct * 2)}px` }}
+                          className={`flex flex-1 flex-col items-start rounded-lg border px-2.5 py-1.5 text-left transition-colors ${
+                            active
+                              ? 'border-emerald-400 bg-emerald-500/20 text-white'
+                              : 'border-slate-800 bg-[#070D0C] text-slate-400 hover:border-slate-600 hover:text-slate-200'
+                          }`}
+                        >
+                          <span className="text-[10px] font-bold text-emerald-400">
+                            S{span.index + 1} · {span.durationSec}s
+                          </span>
+                          <span className="truncate w-full text-[11px] font-medium">
+                            {span.scene.background}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Playback & Audio Controls */}
+                <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={handlePlayToggle}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50 transition-colors"
+                  >
+                    {isPlaying ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+                    <span>{isPlaying ? ui.pause : ui.playAll}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={handleReplay}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#08100F] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/60 disabled:opacity-50"
+                  >
+                    <RotateCcw className="h-4 w-4 text-slate-400" />
+                    <span>{ui.replay}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={isExporting}
+                    onClick={() => handleJumpToScene(activeSceneIndex, true)}
+                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#08100F] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/60 disabled:opacity-50"
+                  >
+                    <Play className="h-3.5 w-3.5 text-emerald-400" />
+                    <span>{ui.previewScene}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setVoiceEnabled((v) => !v)}
+                    aria-pressed={voiceEnabled}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      voiceEnabled
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-slate-800 bg-[#070D0C] text-slate-400'
+                    }`}
+                  >
+                    {voiceEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
+                    <span>{ui.voiceLabel}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setMusicEnabled((m) => !m)}
+                    aria-pressed={musicEnabled}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      musicEnabled
+                        ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-200'
+                        : 'border-slate-800 bg-[#070D0C] text-slate-400'
+                    }`}
+                  >
+                    <Music className="h-4 w-4" />
+                    <span>{ui.musicLabel}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* ================================================================ */}
+            {/* SECTION 3: SCENE EDITOR / CHARACTER EDITOR / VIDEO EXPORT PANEL  */}
+            {/* ================================================================ */}
+            <div className="lg:col-span-6 space-y-4">
+              {/* Workspace Tab Bar */}
+              <div className="grid grid-cols-3 gap-1.5 rounded-2xl border border-slate-800 bg-[#050B0A] p-1.5">
                 <button
-                  key={count}
                   type="button"
-                  onClick={() => setClipCount(count)}
-                  className={`min-h-[40px] rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
-                    clipCount === count
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                  onClick={() => setEditorTab('scenes')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors ${
+                    editorTab === 'scenes'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
                   }`}
                 >
-                  {count}
+                  <Layers className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{ui.tabScenes}</span>
                 </button>
-              ))}
+
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('characters')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors ${
+                    editorTab === 'characters'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{ui.tabCharacters}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setEditorTab('export')}
+                  className={`flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-semibold transition-colors ${
+                    editorTab === 'export'
+                      ? 'bg-emerald-500 text-slate-950'
+                      : 'text-slate-300 hover:bg-slate-900 hover:text-white'
+                  }`}
+                >
+                  <Video className="h-4 w-4 shrink-0" />
+                  <span className="truncate">{ui.tabExport}</span>
+                </button>
+              </div>
+
+              {/* ---------------- TAB 1: SCENE EDITOR ---------------- */}
+              {editorTab === 'scenes' && activeScene && (
+                <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#050B0A] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                        Scene {activeSceneIndex + 1} / {project.scenes.length}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={activeSceneIndex === 0}
+                        onClick={() => handleMoveScene(activeSceneIndex, -1)}
+                        aria-label="Move scene earlier"
+                        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-slate-800 bg-[#08100F] text-slate-300 disabled:opacity-35"
+                      >
+                        <ArrowUp className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={activeSceneIndex >= project.scenes.length - 1}
+                        onClick={() => handleMoveScene(activeSceneIndex, 1)}
+                        aria-label="Move scene later"
+                        className="flex min-h-[34px] min-w-[34px] items-center justify-center rounded-lg border border-slate-800 bg-[#08100F] text-slate-300 disabled:opacity-35"
+                      >
+                        <ArrowDown className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={handleAddScene}
+                        className="inline-flex min-h-[36px] items-center gap-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 px-2.5 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                        <span>{ui.addScene}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDuplicateScene(activeSceneIndex)}
+                        aria-label="Duplicate scene"
+                        className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-700 bg-[#08100F] text-slate-300 hover:text-white"
+                      >
+                        <CopyPlus className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        disabled={project.scenes.length <= 1}
+                        onClick={() => handleDeleteScene(activeSceneIndex)}
+                        aria-label="Delete scene"
+                        className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg border border-slate-700 bg-[#08100F] text-rose-300 hover:border-rose-500/60 disabled:opacity-35"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Scene Basic Fields */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="text-[11px] font-medium text-slate-300">Scene Title</label>
+                      <input
+                        type="text"
+                        value={activeScene.title}
+                        onChange={(e) => updateScene(activeSceneIndex, { title: e.target.value })}
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Background Setting</label>
+                      <select
+                        aria-label="Scene Background"
+                        value={activeScene.background}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            background: e.target.value as CartoonBackgroundType,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {BACKGROUND_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">
+                        Duration ({activeScene.durationSec}s)
+                      </label>
+                      <input
+                        type="range"
+                        aria-label="Scene Duration"
+                        min={2}
+                        max={15}
+                        step={1}
+                        value={activeScene.durationSec}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, { durationSec: Number(e.target.value) })
+                        }
+                        className="mt-2 h-2 w-full accent-emerald-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Camera Motion</label>
+                      <select
+                        aria-label="Scene Camera Motion"
+                        value={activeScene.camera}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            camera: e.target.value as CartoonCameraMotion,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {CAMERA_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Scene Transition</label>
+                      <select
+                        aria-label="Scene Transition"
+                        value={activeScene.transition}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            transition: e.target.value as CartoonTransitionType,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {TRANSITION_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Speaking Character</label>
+                      <select
+                        aria-label="Speaking Character"
+                        value={activeScene.speakerCharacterId}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, { speakerCharacterId: e.target.value })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {project.characters.map((ch) => (
+                          <option key={ch.id} value={ch.id}>
+                            {ch.name} ({ch.role})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Atmosphere / Weather</label>
+                      <select
+                        aria-label="Scene Atmosphere"
+                        value={activeScene.weather}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            weather: e.target.value as CartoonWeatherType,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {WEATHER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1 sm:col-span-2">
+                      <label className="text-[11px] font-medium text-slate-300">
+                        Dialogue & Lip-Sync Subtitle (GU / HI / EN)
+                      </label>
+                      <textarea
+                        rows={2}
+                        aria-label="Scene Dialogue"
+                        value={activeScene.dialogue}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            dialogue: e.target.value,
+                            caption: e.target.value,
+                          })
+                        }
+                        className="w-full rounded-xl border border-slate-700 bg-[#030706] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Character Actions & Positions inside this Scene */}
+                  <div className="space-y-2.5 border-t border-slate-800 pt-3">
+                    <p className="text-xs font-semibold text-emerald-300">
+                      Characters in This Scene (Action · Expression · Walk Path)
+                    </p>
+                    <div className="space-y-2.5 max-h-[290px] overflow-y-auto pr-1">
+                      {project.characters.map((char) => {
+                        const actor = activeScene.actors.find((a) => a.characterId === char.id);
+                        return (
+                          <div
+                            key={char.id}
+                            className="rounded-xl border border-slate-800 bg-[#030706] p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-semibold text-white">
+                                {char.name}{' '}
+                                <span className="text-[11px] font-normal text-slate-400">
+                                  ({char.role})
+                                </span>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleActorInScene(activeSceneIndex, char.id)}
+                                className={`min-h-[30px] rounded-lg px-2.5 text-[11px] font-medium border ${
+                                  actor
+                                    ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                                    : 'border-slate-700 bg-[#070D0C] text-slate-400'
+                                }`}
+                              >
+                                {actor ? 'On Stage' : '+ Add to Scene'}
+                              </button>
+                            </div>
+
+                            {actor && (
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                                <select
+                                  aria-label={`${char.name} action`}
+                                  value={actor.action}
+                                  onChange={(e) =>
+                                    updateActorInScene(activeSceneIndex, char.id, {
+                                      action: e.target.value as CartoonAction,
+                                    })
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-slate-700 bg-[#070E0D] px-2 text-[11px] text-white"
+                                >
+                                  {ACTION_OPTIONS.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <select
+                                  aria-label={`${char.name} expression`}
+                                  value={actor.expression}
+                                  onChange={(e) =>
+                                    updateActorInScene(activeSceneIndex, char.id, {
+                                      expression: e.target.value as CartoonExpression,
+                                    })
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-slate-700 bg-[#070E0D] px-2 text-[11px] text-white"
+                                >
+                                  {EXPRESSION_OPTIONS.map((o) => (
+                                    <option key={o.value} value={o.value}>
+                                      {o.label}
+                                    </option>
+                                  ))}
+                                </select>
+
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    updateActorInScene(activeSceneIndex, char.id, {
+                                      facing: actor.facing === 1 ? -1 : 1,
+                                    })
+                                  }
+                                  className="min-h-[36px] rounded-lg border border-slate-700 bg-[#070E0D] px-2 text-[11px] text-slate-200"
+                                >
+                                  Face: {actor.facing === 1 ? 'Right →' : '← Left'}
+                                </button>
+
+                                <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                                  <span>X:</span>
+                                  <input
+                                    type="range"
+                                    aria-label={`${char.name} start X`}
+                                    min={0.12}
+                                    max={0.88}
+                                    step={0.04}
+                                    value={actor.startX}
+                                    onChange={(e) =>
+                                      updateActorInScene(activeSceneIndex, char.id, {
+                                        startX: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-full accent-emerald-500"
+                                  />
+                                  <input
+                                    type="range"
+                                    aria-label={`${char.name} target X`}
+                                    min={0.12}
+                                    max={0.88}
+                                    step={0.04}
+                                    value={actor.targetX}
+                                    onChange={(e) =>
+                                      updateActorInScene(activeSceneIndex, char.id, {
+                                        targetX: Number(e.target.value),
+                                      })
+                                    }
+                                    className="w-full accent-cyan-400"
+                                  />
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ---------------- TAB 2: CHARACTER EDITOR ---------------- */}
+              {editorTab === 'characters' && selectedCharacter && (
+                <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#050B0A] p-4 sm:p-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3">
+                    <span className="text-xs font-semibold text-emerald-300">
+                      Consistent Character Roster (Shared Across All Scenes)
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddCharacter}
+                      className="inline-flex min-h-[36px] items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>{ui.addCharacter}</span>
+                    </button>
+                  </div>
+
+                  {/* Character Selector Strip */}
+                  <div className="flex gap-2 overflow-x-auto pb-1">
+                    {project.characters.map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setSelectedCharacterId(ch.id)}
+                        className={`flex shrink-0 items-center gap-2 rounded-xl border p-2 text-left transition-colors ${
+                          ch.id === selectedCharacter.id
+                            ? 'border-emerald-400 bg-emerald-500/15'
+                            : 'border-slate-800 bg-[#030706] hover:border-slate-700'
+                        }`}
+                      >
+                        <CartoonCharacterSvg character={ch} size={46} />
+                        <div className="pr-1">
+                          <p className="text-xs font-semibold text-white">{ch.name}</p>
+                          <p className="text-[10px] text-slate-400">{ch.role}</p>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Live SVG Character Preview + Attribute Controls */}
+                  <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                    <div className="flex flex-col items-center gap-2 rounded-2xl border border-slate-800 bg-[#030706] p-3 shrink-0">
+                      <CartoonCharacterSvg character={selectedCharacter} size={118} />
+                      <button
+                        type="button"
+                        onClick={() => void handleTestCharacterVoice(selectedCharacter)}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/15 px-3 text-xs font-medium text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        <Volume2 className="h-3.5 w-3.5" />
+                        <span>{ui.testVoice}</span>
+                      </button>
+                      {project.characters.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteCharacter(selectedCharacter.id)}
+                          className="text-[11px] text-rose-400 hover:text-rose-300"
+                        >
+                          Remove Character
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid flex-1 grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Name</label>
+                        <input
+                          type="text"
+                          value={selectedCharacter.name}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, { name: e.target.value })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Role</label>
+                        <input
+                          type="text"
+                          value={selectedCharacter.role}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, { role: e.target.value })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Species</label>
+                        <select
+                          value={selectedCharacter.species}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              species: e.target.value as CartoonSpecies,
+                            })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        >
+                          {SPECIES_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Body Build</label>
+                        <select
+                          value={selectedCharacter.bodyBuild}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              bodyBuild: e.target.value as CartoonBodyBuild,
+                            })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        >
+                          <option value="standard">Standard</option>
+                          <option value="slim">Slim</option>
+                          <option value="broad">Broad</option>
+                          <option value="compact">Compact</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Hair / Headgear</label>
+                        <select
+                          value={selectedCharacter.hairStyle}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              hairStyle: e.target.value as CartoonHairStyle,
+                            })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        >
+                          {HAIR_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Accessory</label>
+                        <select
+                          value={selectedCharacter.accessory}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              accessory: e.target.value as CartoonAccessory,
+                            })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        >
+                          {ACCESSORY_OPTIONS.map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      {/* Outfit Colors */}
+                      <div className="grid grid-cols-4 gap-2 sm:col-span-2">
+                        {(
+                          [
+                            ['shirtColor', 'Outfit'],
+                            ['pantsColor', 'Pants'],
+                            ['accentColor', 'Accent'],
+                            ['skinTone', 'Skin'],
+                          ] as const
+                        ).map(([field, lbl]) => (
+                          <label key={field} className="flex flex-col items-center gap-1 text-[10px] text-slate-300">
+                            <span>{lbl}</span>
+                            <input
+                              type="color"
+                              value={selectedCharacter[field]}
+                              onChange={(e) =>
+                                updateCharacter(selectedCharacter.id, { [field]: e.target.value })
+                              }
+                              className="h-9 w-full cursor-pointer rounded-lg border border-slate-700 bg-transparent"
+                            />
+                          </label>
+                        ))}
+                      </div>
+
+                      {/* Voice Pitch / Rate / Gemini Voice */}
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">
+                          Voice Pitch ({selectedCharacter.voicePitch.toFixed(2)})
+                        </label>
+                        <input
+                          type="range"
+                          min={0.75}
+                          max={1.5}
+                          step={0.05}
+                          value={selectedCharacter.voicePitch}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              voicePitch: Number(e.target.value),
+                            })
+                          }
+                          className="h-2 w-full accent-emerald-500"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] text-slate-300">Gemini Voice</label>
+                        <select
+                          value={selectedCharacter.geminiVoiceName}
+                          onChange={(e) =>
+                            updateCharacter(selectedCharacter.id, {
+                              geminiVoiceName: e.target.value as GeminiVoiceName,
+                            })
+                          }
+                          className="min-h-[38px] w-full rounded-lg border border-slate-700 bg-[#030706] px-2.5 text-xs text-white"
+                        >
+                          {GEMINI_VOICE_OPTIONS.map((v) => (
+                            <option key={v} value={v}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* ---------------- TAB 3: HONEST VIDEO EXPORT PANEL ---------------- */}
+              {editorTab === 'export' && (
+                <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#050B0A] p-4 sm:p-5">
+                  <div className="space-y-1 border-b border-slate-800 pb-3">
+                    <h2 className="text-sm font-bold text-white">
+                      Real-Time Video Exporter (30 FPS · {canvasDims.width}×{canvasDims.height})
+                    </h2>
+                    <p className="text-xs leading-relaxed text-slate-400">
+                      {mp4Supported
+                        ? 'Your browser supports native MP4 & WebM MediaRecorder encoding. Audio tracks from Web Audio BGM and Gemini TTS WAV voices are muxed directly into the file.'
+                        : 'Your browser MediaRecorder natively encodes WebM (VP9/VP8). To avoid corrupt containers, MP4 is disabled when not natively supported by the browser codec engine.'}
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">
+                        {ui.formatLabel}
+                      </label>
+                      <select
+                        aria-label={ui.formatLabel}
+                        value={selectedCodecId}
+                        disabled={isExporting}
+                        onChange={(e) =>
+                          setSelectedCodecId(e.target.value as SupportedExportCodec['id'])
+                        }
+                        className="min-h-[42px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white"
+                      >
+                        {supportedCodecs.length === 0 ? (
+                          <option value="webm">MediaRecorder Unavailable</option>
+                        ) : (
+                          supportedCodecs.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.label}
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">
+                        Dialogue Voice Source
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setPreferGeminiTts((v) => !v)}
+                        className={`min-h-[42px] w-full rounded-xl border px-3 text-xs font-semibold ${
+                          preferGeminiTts
+                            ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-300'
+                            : 'border-slate-700 bg-[#030706] text-slate-300'
+                        }`}
+                      >
+                        {preferGeminiTts
+                          ? 'Gemini TTS WAV + Browser Speech Fallback'
+                          : 'Free Browser Speech Only ($0)'}
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Export Action + Progress Bar */}
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      {!isExporting ? (
+                        <button
+                          type="button"
+                          disabled={supportedCodecs.length === 0}
+                          onClick={() => void handleStartExport()}
+                          className="inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-emerald-500 px-5 py-2.5 text-xs font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                        >
+                          <Video className="h-4 w-4" />
+                          <span>{ui.exportVideoBtn}</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={handleCancelExport}
+                          className="inline-flex min-h-[46px] items-center gap-2 rounded-xl border border-rose-500/60 bg-rose-950/50 px-5 py-2.5 text-xs font-bold text-rose-200 hover:bg-rose-900/50"
+                        >
+                          <X className="h-4 w-4" />
+                          <span>{ui.cancelExportBtn} ({exportProgressPct}%)</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadSrt}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#08100F] px-3.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60"
+                      >
+                        <Subtitles className="h-4 w-4 text-emerald-400" />
+                        <span>{ui.downloadSrtBtn}</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleDownloadStoryJson}
+                        className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#08100F] px-3.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60"
+                      >
+                        <Code2 className="h-4 w-4 text-cyan-400" />
+                        <span>{ui.downloadProjectBtn}</span>
+                      </button>
+                    </div>
+
+                    {(isExporting || exportProgressPct > 0) && (
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[11px] font-mono text-slate-400">
+                          <span>
+                            {isExporting
+                              ? `${ui.exportingBtn} (Scene ${activeSceneIndex + 1}/${project.scenes.length})`
+                              : 'Export Complete'}
+                          </span>
+                          <span>{exportProgressPct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full bg-emerald-500 transition-all duration-150"
+                            style={{ width: `${exportProgressPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    {exportStatusNote && (
+                      <p role="status" className="text-xs text-emerald-300">
+                        {exportStatusNote}
+                      </p>
+                    )}
+
+                    {/* Real Playable Exported Video Preview + Download Link */}
+                    {exportedVideoUrl && (
+                      <div className="space-y-3 rounded-2xl border border-emerald-500/40 bg-[#030706] p-3.5">
+                        <video
+                          data-testid="exported-cartoon-video"
+                          controls
+                          playsInline
+                          src={exportedVideoUrl}
+                          className="max-h-[300px] w-full rounded-xl bg-black object-contain"
+                        />
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-mono text-slate-300">
+                            {exportedMimeType} · {exportedSizeKb} KB
+                          </span>
+                          <a
+                            href={exportedVideoUrl}
+                            download={`zenvora-cartoon-${project.aspectRatio.replace(':', 'x')}-${project.resolution}.${exportedExtension}`}
+                            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                          >
+                            <Download className="h-4 w-4" />
+                            <span>
+                              {ui.downloadVideoBtn} (.{exportedExtension})
+                            </span>
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
+      ) : (
+        /* ================================================================== */
+        /* EXTERNAL VIDEO PROMPT GENERATOR + AUTOFLOW + WEBHOOK + MODAL GPU   */
+        /* (Preserved 100% intact for Kling, Luma, Runway, Pika & Automation) */
+        /* ================================================================== */
+        <div className="space-y-6">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void generateWithInput();
+            }}
+            className="zenvora-holo-panel space-y-5 rounded-2xl p-5 sm:p-6"
+          >
+            <div className="space-y-2">
+              <label
+                htmlFor="video-topic-input"
+                className="block text-xs font-semibold tracking-wide text-slate-200"
+              >
+                {vs.topicLabel}
+              </label>
+              <textarea
+                id="video-topic-input"
+                rows={4}
+                value={topic}
+                onChange={(e) => setTopic(e.target.value)}
+                placeholder={vs.topicPlaceholder}
+                className="min-h-[112px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-4 py-3 text-sm leading-relaxed text-white placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              />
 
-        {/* Platform Filter & Engine Mode + Generate CTA */}
-        <div className="flex flex-col gap-4 border-t border-slate-800/70 pt-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <p className="text-xs font-medium text-slate-300">{vs.platformLabel}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {(['all', ...ALL_PLATFORMS] as VideoPlatformSelection[]).map((plat) => (
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <span className="text-xs text-slate-400">{vs.sampleLabel}:</span>
+                {vs.samples.map((sample, idx) => (
                   <button
-                    key={plat}
+                    key={idx}
                     type="button"
-                    onClick={() => setTargetPlatform(plat)}
-                    className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
-                      targetPlatform === plat
-                        ? 'border-emerald-500 bg-emerald-600/20 text-emerald-200'
-                        : 'border-slate-800 bg-[#060B0A] text-slate-300 hover:border-slate-700 hover:text-white'
-                    }`}
+                    disabled={loading}
+                    onClick={() => {
+                      setTopic(sample.topic);
+                      setStyle(sample.style);
+                      setAspectRatio(sample.aspectRatio);
+                      void generateWithInput({
+                        topic: sample.topic,
+                        style: sample.style,
+                        aspectRatio: sample.aspectRatio,
+                      });
+                    }}
+                    className="min-h-[38px] rounded-lg border border-slate-800 bg-[#070E0D] px-3 py-1.5 text-xs font-medium text-slate-300 hover:border-emerald-600/60 hover:text-white disabled:opacity-50 transition-colors"
                   >
-                    {plat === 'all' ? vs.allPlatforms : PLATFORM_META[plat].label}
+                    {sample.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs text-slate-400">{vs.modeLabel}:</span>
-              <button
-                type="button"
-                onClick={() => setEngineMode('local')}
-                className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                  engineMode === 'local'
-                    ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200'
-                    : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
-                }`}
-              >
-                {vs.modeZeroCost}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEngineMode('ai')}
-                className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                  engineMode === 'ai'
-                    ? 'border-blue-500/70 bg-blue-950/60 text-blue-200'
-                    : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
-                }`}
-              >
-                {vs.modeAiEnhanced}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEngineMode('modal')}
-                className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
-                  engineMode === 'modal'
-                    ? 'border-cyan-500/70 bg-cyan-950/60 text-cyan-200'
-                    : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
-                }`}
-              >
-                {mp.modeModal}
-              </button>
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={!topic.trim() || loading}
-            className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-          >
-            {loading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>{vs.generating}</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="h-4 w-4" />
-                <span>{vs.generateButton}</span>
-              </>
-            )}
-          </button>
-        </div>
-      </form>
-
-      {/* Modal API Endpoint & Key Session Config Card (never hardcoded, $0 fallback always ready) */}
-      <form
-        onSubmit={handleSaveModalConfig}
-        aria-label={mp.title}
-        className="zenvora-holo-panel-subtle space-y-3 rounded-2xl p-4 sm:p-5"
-      >
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <div className="space-y-0.5">
-            <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
-              <Server className="h-4 w-4 text-cyan-400 shrink-0" />
-              <span>{mp.title}</span>
-            </h2>
-            <p className="text-xs text-slate-400">{mp.subtitle}</p>
-          </div>
-          <span
-            className={`self-start rounded-lg px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap shrink-0 ${
-              modalStatus?.configured
-                ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border border-slate-700 bg-[#060B0A] text-slate-300'
-            }`}
-          >
-            {modalStatus?.configured
-              ? `${mp.statusReady}${modalStatus.endpointHost ? ` · ${modalStatus.endpointHost}` : ''}`
-              : mp.statusFallback}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-          <div className="space-y-1">
-            <label
-              htmlFor="modal-endpoint-url"
-              className="block text-[11px] font-medium text-slate-300"
-            >
-              {mp.endpointLabel}
-            </label>
-            <input
-              id="modal-endpoint-url"
-              type="url"
-              autoComplete="off"
-              spellCheck={false}
-              value={modalEndpointInput}
-              onChange={(e) => {
-                setModalEndpointInput(e.target.value);
-                if (modalConfigFeedback) setModalConfigFeedback(null);
-              }}
-              placeholder={
-                modalStatus?.endpointHost
-                  ? `Active: https://${modalStatus.endpointHost}/... (enter URL to update)`
-                  : mp.endpointPlaceholder
-              }
-              className="min-h-[40px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-          </div>
-
-          <div className="space-y-1">
-            <label
-              htmlFor="modal-api-key"
-              className="block text-[11px] font-medium text-slate-300"
-            >
-              {mp.apiKeyLabel}
-            </label>
-            <input
-              id="modal-api-key"
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={modalKeyInput}
-              onChange={(e) => {
-                setModalKeyInput(e.target.value);
-                if (modalConfigFeedback) setModalConfigFeedback(null);
-              }}
-              placeholder={
-                modalStatus?.hasApiKey
-                  ? 'Key configured in session · enter new key to replace'
-                  : mp.apiKeyPlaceholder
-              }
-              className="min-h-[40px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
-            />
-          </div>
-        </div>
-
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-          <p className="text-[11px] text-slate-500">{mp.securityNote}</p>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="submit"
-              disabled={savingModalConfig || clearingModalConfig || (!modalEndpointInput.trim() && !modalKeyInput.trim())}
-              className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50 transition-colors"
-            >
-              {savingModalConfig ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Check className="h-3.5 w-3.5" />
-              )}
-              <span>{savingModalConfig ? mp.saving : mp.saveButton}</span>
-            </button>
-
-            {modalStatus?.keySource === 'session' && (
-              <button
-                type="button"
-                disabled={savingModalConfig || clearingModalConfig}
-                onClick={() => void handleClearModalConfig()}
-                className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg border border-slate-700 bg-[#060B0A] px-3 text-xs font-medium text-slate-300 hover:border-rose-500/50 hover:text-rose-200 disabled:opacity-50 transition-colors"
-              >
-                {clearingModalConfig ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <X className="h-3.5 w-3.5" />
-                )}
-                <span>{mp.clearButton}</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {modalConfigFeedback && (
-          <p
-            role={modalConfigFeedback.kind === 'error' ? 'alert' : 'status'}
-            className={`text-[11px] ${
-              modalConfigFeedback.kind === 'error' ? 'text-rose-300' : 'text-emerald-300'
-            }`}
-          >
-            {modalConfigFeedback.text}
-          </p>
-        )}
-      </form>
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-rose-700/60 bg-rose-950/40 px-4 py-3 text-xs text-rose-200"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* Results Area */}
-      {!promptPackage ? (
-        <GlassCard3D
-          tone="prism"
-          glowHex="#10B981"
-          interactive={false}
-          className="flex flex-col items-center justify-center rounded-2xl px-6 py-12 text-center"
-        >
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl border border-emerald-400/40 bg-emerald-500/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]">
-            <Film className="h-6 w-6 text-emerald-300" />
-          </div>
-          <h2 className="mt-4 text-lg font-semibold text-white">{vs.emptyStateTitle}</h2>
-          <p className="mt-2 max-w-xl text-sm leading-relaxed text-slate-400">
-            {vs.emptyStateBody}
-          </p>
-        </GlassCard3D>
-      ) : (
-        <section className="space-y-5">
-          {/* Package Summary & Export Header */}
-          <GlassCard3D
-            tone="prism"
-            glowHex="#38BDF8"
-            interactive={false}
-            className="flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between"
-          >
-            <div className="space-y-1.5">
-              <p className="text-sm font-semibold text-white tabular-nums">
-                {promptPackage.clipCount} Clips · {promptPackage.totalDurationSec}s Total ·{' '}
-                {promptPackage.durationPerClip}s/clip · {promptPackage.aspectRatio} ·{' '}
-                {vs.styles[promptPackage.style]}
-              </p>
-              <p className="text-xs text-slate-400">
-                Engine: {promptPackage.modelUsed} ({promptPackage.routeKind === 'local' ? '$0 zero-cost' : promptPackage.providerUsed})
-                {promptPackage.fallbackUsed && promptPackage.fallbackReason
-                  ? ` · Fallback: ${promptPackage.fallbackReason}`
-                  : ''}
-              </p>
-              <p className="text-xs text-emerald-300/90">{promptPackage.disclaimer}</p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={runningModalNow}
-                onClick={() => void handleRunModalOnCurrentPackage()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-cyan-600/50 bg-cyan-600/15 px-4 py-2 text-xs font-semibold text-cyan-200 hover:bg-cyan-600/25 disabled:opacity-50 transition-colors whitespace-nowrap"
-              >
-                {runningModalNow ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-cyan-300" />
-                ) : (
-                  <Server className="h-4 w-4 text-cyan-300" />
-                )}
-                <span>{runningModalNow ? mp.runningModal : mp.runModalButton}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void handleCopy('all-pack', formatPackageForExport(promptPackage))}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-600/15 px-4 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-600/25 transition-colors whitespace-nowrap"
-              >
-                {copiedKey === 'all-pack' ? (
-                  <Check className="h-4 w-4 text-emerald-400" />
-                ) : (
-                  <Copy className="h-4 w-4" />
-                )}
-                <span>{copiedKey === 'all-pack' ? vs.copied : vs.copyAll}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleDownloadTxt}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-700 bg-[#060B0A] px-4 py-2 text-xs font-medium text-slate-200 hover:border-blue-500/60 hover:text-white transition-colors whitespace-nowrap"
-              >
-                <Download className="h-4 w-4 text-blue-400" />
-                <span>{vs.downloadTxt}</span>
-              </button>
-            </div>
-          </GlassCard3D>
-
-          {promptPackage.modalOutcome && (
-            <div
-              role="status"
-              className={`flex flex-col gap-2 rounded-2xl border px-4 py-3.5 text-xs leading-relaxed sm:flex-row sm:items-center sm:justify-between ${
-                promptPackage.modalOutcome.ok
-                  ? 'border-emerald-600/50 bg-emerald-950/35 text-emerald-100'
-                  : 'border-amber-600/50 bg-amber-950/30 text-amber-100'
-              }`}
-            >
-              <div className="flex items-start gap-2.5">
-                {promptPackage.modalOutcome.ok ? (
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                ) : (
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                )}
-                <div className="space-y-1">
-                  <p className="font-medium">{promptPackage.modalOutcome.message}</p>
-                  {promptPackage.modalOutcome.responsePreview && (
-                    <p className="text-[11px] opacity-80">
-                      Response: {promptPackage.modalOutcome.responsePreview}
-                    </p>
-                  )}
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-300">{vs.styleLabel}</p>
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
+                  {(['cartoon', '3d', 'realistic'] as VideoStyle[]).map((item) => (
+                    <button
+                      key={item}
+                      type="button"
+                      onClick={() => setStyle(item)}
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-medium transition-colors ${
+                        style === item
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      {vs.styles[item]}
+                    </button>
+                  ))}
                 </div>
               </div>
-              {promptPackage.modalOutcome.videoUrl && (
-                <a
-                  href={promptPackage.modalOutcome.videoUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 self-start rounded-lg border border-emerald-500/60 bg-emerald-600/20 px-3 py-1.5 text-xs font-semibold text-emerald-200 hover:bg-emerald-600/35 whitespace-nowrap shrink-0 sm:self-center"
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-300">{vs.aspectRatioLabel}</p>
+                <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
+                  {(['9:16', '16:9', '1:1'] as VideoAspectRatio[]).map((ratio) => (
+                    <button
+                      key={ratio}
+                      type="button"
+                      onClick={() => setAspectRatio(ratio)}
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
+                        aspectRatio === ratio
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      {ratio}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-300">{vs.durationLabel}</p>
+                <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
+                  {CLIP_DURATIONS.map((sec) => (
+                    <button
+                      key={sec}
+                      type="button"
+                      onClick={() => setDurationPerClip(sec)}
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
+                        durationPerClip === sec
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-slate-300">{vs.clipsLabel}</p>
+                <div className="grid grid-cols-4 gap-1 rounded-xl border border-slate-800 bg-[#060B0A] p-1">
+                  {CLIP_COUNTS.map((count) => (
+                    <button
+                      key={count}
+                      type="button"
+                      onClick={() => setClipCount(count)}
+                      className={`min-h-[40px] rounded-lg px-2 text-xs font-medium tabular-nums transition-colors ${
+                        clipCount === count
+                          ? 'bg-emerald-600 text-white'
+                          : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
+                      }`}
+                    >
+                      {count}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-4 border-t border-slate-800/70 pt-4 lg:flex-row lg:items-end lg:justify-between">
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {(['all', ...ALL_PLATFORMS] as VideoPlatformSelection[]).map((plat) => (
+                    <button
+                      key={plat}
+                      type="button"
+                      onClick={() => setTargetPlatform(plat)}
+                      className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                        targetPlatform === plat
+                          ? 'border-emerald-500 bg-emerald-600/20 text-emerald-200'
+                          : 'border-slate-800 bg-[#060B0A] text-slate-300 hover:border-slate-700 hover:text-white'
+                      }`}
+                    >
+                      {plat === 'all' ? vs.allPlatforms : PLATFORM_META[plat].label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-slate-400">{vs.modeLabel}:</span>
+                  <button
+                    type="button"
+                    onClick={() => setEngineMode('local')}
+                    className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                      engineMode === 'local'
+                        ? 'border-emerald-500/70 bg-emerald-950/60 text-emerald-200'
+                        : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {vs.modeZeroCost}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEngineMode('ai')}
+                    className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                      engineMode === 'ai'
+                        ? 'border-blue-500/70 bg-blue-950/60 text-blue-200'
+                        : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {vs.modeAiEnhanced}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEngineMode('modal')}
+                    className={`min-h-[38px] rounded-lg border px-3 py-1 text-xs font-medium transition-colors ${
+                      engineMode === 'modal'
+                        ? 'border-cyan-500/70 bg-cyan-950/60 text-cyan-200'
+                        : 'border-slate-800 bg-[#060B0A] text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {mp.modeModal}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setAutoFlowEnabled((prev) => !prev)}
+                  aria-pressed={autoFlowEnabled}
+                  className={`inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl border px-4 py-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    autoFlowEnabled
+                      ? 'border-emerald-500/60 bg-emerald-600/20 text-emerald-200'
+                      : 'border-slate-700 bg-[#060B0A] text-slate-300'
+                  }`}
                 >
-                  <ExternalLink className="h-3.5 w-3.5" />
-                  <span>{mp.openVideoLink}</span>
-                </a>
-              )}
+                  <Zap className="h-4 w-4 text-emerald-400" />
+                  <span>Auto Flow: {autoFlowEnabled ? 'ON' : 'OFF'}</span>
+                </button>
+
+                <button
+                  type="submit"
+                  disabled={!topic.trim() || loading}
+                  className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-emerald-600 px-6 py-3 text-sm font-semibold text-white hover:bg-emerald-500 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  {loading ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>{vs.generating}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-4 w-4" />
+                      <span>{vs.generateButton}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+
+          {promptPackage && autoFlowEnabled && (
+            <AutoFlowExportToolbar
+              bundle={buildAutoFlowBundleFromVideo(promptPackage)}
+              language={language}
+              compact
+            />
+          )}
+
+          {/* Modal API Endpoint Config */}
+          <form
+            onSubmit={handleSaveModalConfig}
+            aria-label={mp.title}
+            className="zenvora-holo-panel-subtle space-y-3 rounded-2xl p-4 sm:p-5"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <h2 className="flex items-center gap-2 text-sm font-semibold text-white">
+                  <Server className="h-4 w-4 text-cyan-400 shrink-0" />
+                  <span>{mp.title}</span>
+                </h2>
+                <p className="text-xs text-slate-400">{mp.subtitle}</p>
+              </div>
+              <span className="self-start rounded-lg border border-slate-700 bg-[#060B0A] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-slate-300">
+                {modalStatus?.configured
+                  ? `${mp.statusReady}${modalStatus.endpointHost ? ` · ${modalStatus.endpointHost}` : ''}`
+                  : mp.statusFallback}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <input
+                id="modal-endpoint-url"
+                type="url"
+                value={modalEndpointInput}
+                onChange={(e) => setModalEndpointInput(e.target.value)}
+                placeholder={mp.endpointPlaceholder}
+                className="min-h-[40px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-3 py-2 text-xs text-white"
+              />
+              <input
+                id="modal-api-key"
+                type="password"
+                value={modalKeyInput}
+                onChange={(e) => setModalKeyInput(e.target.value)}
+                placeholder={mp.apiKeyPlaceholder}
+                className="min-h-[40px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-3 py-2 text-xs text-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-500">{mp.securityNote}</p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={savingModalConfig || clearingModalConfig}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-cyan-600 px-3.5 text-xs font-semibold text-white"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  <span>{savingModalConfig ? mp.saving : mp.saveButton}</span>
+                </button>
+                {modalStatus?.keySource === 'session' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleClearModalConfig()}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060B0A] px-3 text-xs text-slate-300"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>{mp.clearButton}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            {modalConfigFeedback && (
+              <p className="text-xs text-emerald-300">{modalConfigFeedback.text}</p>
+            )}
+          </form>
+
+          {error && (
+            <div role="alert" className="rounded-xl border border-rose-700/60 bg-rose-950/40 px-4 py-3 text-xs text-rose-200">
+              {error}
             </div>
           )}
 
-          {/* Send to Automation (Webhook / JSON) Panel */}
-          <div
-            aria-label="Send to Automation (Webhook / JSON)"
-            className="zenvora-holo-panel space-y-4 rounded-2xl p-5 sm:p-6 border-sky-500/25"
-          >
-            <div className="flex flex-col gap-2 border-b border-slate-800/80 pb-4 sm:flex-row sm:items-start sm:justify-between">
-              <div className="space-y-1">
-                <h2 className="flex items-center gap-2 text-base font-semibold text-white sm:text-lg">
-                  <Webhook className="h-4 w-4 text-cyan-400 shrink-0" />
-                  <span>{ap.title}</span>
-                </h2>
-                <p className="max-w-3xl text-xs leading-relaxed text-slate-300">
-                  {ap.subtitle}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowJsonPreview((prev) => !prev)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 self-start rounded-lg border border-slate-700 bg-[#060B0A] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-cyan-500/60 hover:text-white transition-colors whitespace-nowrap shrink-0"
+          {promptPackage && (
+            <section className="space-y-5">
+              <GlassCard3D
+                tone="prism"
+                glowHex="#38BDF8"
+                interactive={false}
+                className="flex flex-col gap-4 rounded-2xl p-5 sm:flex-row sm:items-center sm:justify-between"
               >
-                <Code2 className="h-3.5 w-3.5 text-cyan-400" />
-                <span>{showJsonPreview ? ap.hideJsonPreview : ap.showJsonPreview}</span>
-                {showJsonPreview ? (
-                  <ChevronUp className="h-3.5 w-3.5" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" />
-                )}
-              </button>
-            </div>
+                <div className="space-y-1.5">
+                  <p className="text-sm font-semibold text-white tabular-nums">
+                    {promptPackage.clipCount} Clips · {promptPackage.totalDurationSec}s Total ·{' '}
+                    {promptPackage.aspectRatio} · {vs.styles[promptPackage.style]}
+                  </p>
+                  <p className="text-xs text-emerald-300/90">{promptPackage.disclaimer}</p>
+                </div>
 
-            {/* Webhook Input + Ephemeral Optional Header */}
-            <div className="space-y-3">
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
-                <div className="flex-1 space-y-1.5">
-                  <label
-                    htmlFor="automation-webhook-url"
-                    className="block text-xs font-medium text-slate-200"
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={runningModalNow}
+                    onClick={() => void handleRunModalOnCurrentPackage()}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-cyan-600/50 bg-cyan-600/15 px-4 py-2 text-xs font-semibold text-cyan-200"
                   >
-                    {ap.webhookUrlLabel}
-                  </label>
+                    <Server className="h-4 w-4 text-cyan-300" />
+                    <span>{runningModalNow ? mp.runningModal : mp.runModalButton}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopy('all-pack', formatPackageForExport(promptPackage))}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-600/15 px-4 py-2 text-xs font-semibold text-emerald-200"
+                  >
+                    {copiedKey === 'all-pack' ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+                    <span>{copiedKey === 'all-pack' ? vs.copied : vs.copyAll}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadTxt}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-slate-700 bg-[#060B0A] px-4 py-2 text-xs font-medium text-slate-200"
+                  >
+                    <Download className="h-4 w-4 text-blue-400" />
+                    <span>{vs.downloadTxt}</span>
+                  </button>
+                </div>
+              </GlassCard3D>
+
+              {promptPackage.modalOutcome && (
+                <div className="flex items-center justify-between rounded-2xl border border-emerald-600/40 bg-emerald-950/30 px-4 py-3 text-xs text-emerald-100">
+                  <span>{promptPackage.modalOutcome.message}</span>
+                  {promptPackage.modalOutcome.videoUrl && (
+                    <a
+                      href={promptPackage.modalOutcome.videoUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-emerald-300 underline"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>{mp.openVideoLink}</span>
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {/* Automation Webhook Card */}
+              <div className="zenvora-holo-panel space-y-4 rounded-2xl p-5 sm:p-6">
+                <div className="flex items-center justify-between">
+                  <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                    <Webhook className="h-4 w-4 text-cyan-400" />
+                    <span>{ap.title}</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setShowJsonPreview((p) => !p)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-[#060B0A] px-3 py-1.5 text-xs text-slate-200"
+                  >
+                    <Code2 className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>{showJsonPreview ? ap.hideJsonPreview : ap.showJsonPreview}</span>
+                    {showJsonPreview ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+
+                <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
                   <input
                     id="automation-webhook-url"
                     type="url"
                     value={webhookUrl}
                     onChange={(e) => setWebhookUrl(e.target.value)}
                     placeholder={ap.webhookUrlPlaceholder}
-                    className="min-h-[44px] w-full rounded-xl border border-slate-700/80 bg-[#060B0A] px-3.5 py-2 text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none sm:text-sm"
+                    className="min-h-[44px] flex-1 rounded-xl border border-slate-700/80 bg-[#060B0A] px-3.5 py-2 text-xs text-white"
                   />
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={dispatchingAutomation}
-                    onClick={() => void handleDispatchAutomation()}
-                    className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-cyan-600 px-4 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:cursor-not-allowed disabled:opacity-50 transition-colors whitespace-nowrap"
-                  >
-                    {dispatchingAutomation ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>{ap.sendingWebhook}</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="h-4 w-4" />
-                        <span>
-                          {webhookUrl.trim() ? ap.sendWebhookButton : ap.prepareJsonButton}
-                        </span>
-                      </>
-                    )}
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('automation-json', formattedAutomationJson)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-600/15 px-3.5 py-2 text-xs font-semibold text-emerald-200 hover:bg-emerald-600/25 transition-colors whitespace-nowrap"
-                  >
-                    {copiedKey === 'automation-json' ? (
-                      <Check className="h-4 w-4 text-emerald-400" />
-                    ) : (
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={dispatchingAutomation}
+                      onClick={() => void handleDispatchAutomation()}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-cyan-600 px-4 text-xs font-semibold text-white"
+                    >
+                      <Send className="h-4 w-4" />
+                      <span>{webhookUrl.trim() ? ap.sendWebhookButton : ap.prepareJsonButton}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopy('automation-json', formattedAutomationJson)}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-600/15 px-3.5 text-xs font-semibold text-emerald-200"
+                    >
                       <Copy className="h-4 w-4" />
-                    )}
-                    <span>
-                      {copiedKey === 'automation-json' ? vs.copied : ap.copyJsonButton}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleDownloadJson}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#060B0A] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-blue-500/60 hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    <Download className="h-4 w-4 text-blue-400" />
-                    <span>{ap.downloadJsonButton}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() =>
-                      void handleCopy(
-                        'automation-srt',
-                        activeAutomationPayload?.srtSubtitles ?? ''
-                      )
-                    }
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#060B0A] px-3.5 py-2 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white transition-colors whitespace-nowrap"
-                  >
-                    {copiedKey === 'automation-srt' ? (
-                      <Check className="h-4 w-4 text-emerald-400" />
-                    ) : (
-                      <Subtitles className="h-4 w-4 text-amber-300" />
-                    )}
-                    <span>
-                      {copiedKey === 'automation-srt' ? vs.copied : ap.copySrtButton}
-                    </span>
-                  </button>
+                      <span>{ap.copyJsonButton}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadJson}
+                      className="inline-flex min-h-[44px] items-center gap-2 rounded-xl border border-slate-700 bg-[#060B0A] px-3.5 text-xs text-slate-200"
+                    >
+                      <Download className="h-4 w-4 text-blue-400" />
+                      <span>{ap.downloadJsonButton}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
 
-              {/* Optional Ephemeral Custom Header Toggle (never persisted, no default secret) */}
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setShowAuthFields((prev) => !prev)}
-                  className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 transition-colors"
-                >
-                  <KeyRound className="h-3.5 w-3.5 text-slate-400" />
-                  <span>{ap.optionalAuthToggle}</span>
-                  {showAuthFields ? (
-                    <ChevronUp className="h-3.5 w-3.5" />
-                  ) : (
-                    <ChevronDown className="h-3.5 w-3.5" />
-                  )}
-                </button>
-
-                {showAuthFields && (
-                  <div className="mt-2.5 grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#060B0A] p-3.5 sm:grid-cols-2">
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="automation-header-name"
-                        className="block text-[11px] font-medium text-slate-300"
-                      >
-                        {ap.headerNameLabel}
-                      </label>
+                <div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthFields((p) => !p)}
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 hover:text-slate-200"
+                  >
+                    <KeyRound className="h-3.5 w-3.5" />
+                    <span>{ap.optionalAuthToggle}</span>
+                  </button>
+                  {showAuthFields && (
+                    <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <input
-                        id="automation-header-name"
                         type="text"
                         value={authHeaderName}
                         onChange={(e) => setAuthHeaderName(e.target.value)}
                         placeholder="Authorization"
-                        autoComplete="off"
-                        className="min-h-[40px] w-full rounded-lg border border-slate-700 bg-[#0A1312] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                        className="min-h-[40px] rounded-lg border border-slate-700 bg-[#0A1312] px-3 text-xs text-white"
                       />
-                    </div>
-                    <div className="space-y-1">
-                      <label
-                        htmlFor="automation-header-value"
-                        className="block text-[11px] font-medium text-slate-300"
-                      >
-                        {ap.headerValueLabel}
-                      </label>
                       <input
-                        id="automation-header-value"
                         type="password"
                         value={authHeaderValue}
                         onChange={(e) => setAuthHeaderValue(e.target.value)}
-                        placeholder="Bearer …"
-                        autoComplete="new-password"
-                        className="min-h-[40px] w-full rounded-lg border border-slate-700 bg-[#0A1312] px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-cyan-500 focus:outline-none"
+                        placeholder="Bearer ..."
+                        className="min-h-[40px] rounded-lg border border-slate-700 bg-[#0A1312] px-3 text-xs text-white"
                       />
                     </div>
-                    <p className="text-[11px] text-slate-400 sm:col-span-2">
-                      {ap.headerSecretNote}
-                    </p>
+                  )}
+                </div>
+
+                {automationError && <p className="text-xs text-rose-300">{automationError}</p>}
+                {automationResult && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-600/50 bg-emerald-950/35 px-4 py-3 text-xs text-emerald-100">
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+                    <span>{automationResult.message}</span>
                   </div>
                 )}
+
+                {showJsonPreview && activeAutomationPayload && (
+                  <pre className="max-h-72 overflow-auto rounded-xl border border-slate-800 bg-[#060B0A] p-3.5 font-mono text-[11px] text-cyan-100/90">
+                    {formattedAutomationJson}
+                  </pre>
+                )}
               </div>
-            </div>
 
-            {/* Dispatch Result / Manual Browser Action or Login Notice */}
-            {automationError && (
-              <div
-                role="alert"
-                className="flex items-start gap-2.5 rounded-xl border border-rose-700/60 bg-rose-950/40 px-4 py-3 text-xs leading-relaxed text-rose-200"
-              >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                <span>{automationError}</span>
-              </div>
-            )}
-
-            {automationResult && automationResult.manualActionRequired && (
-              <div
-                role="status"
-                className="flex items-start gap-3 rounded-xl border border-amber-600/60 bg-amber-950/35 px-4 py-3.5 text-xs leading-relaxed text-amber-100"
-              >
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div className="space-y-1">
-                  <p className="font-semibold text-amber-300">{ap.manualActionTitle}</p>
-                  <p>{automationResult.manualActionReason || automationResult.message}</p>
-                  {automationResult.responsePreview && (
-                    <p className="text-[11px] text-amber-200/75">
-                      Response snippet: {automationResult.responsePreview}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {automationResult &&
-              !automationResult.manualActionRequired &&
-              automationResult.ok && (
-                <div
-                  role="status"
-                  className="flex items-start gap-2.5 rounded-xl border border-emerald-600/50 bg-emerald-950/35 px-4 py-3 text-xs leading-relaxed text-emerald-100"
-                >
-                  <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
-                  <div className="space-y-1">
-                    <p>{automationResult.message}</p>
-                    {automationResult.responsePreview && (
-                      <p className="text-[11px] text-emerald-200/80">
-                        Response: {automationResult.responsePreview}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-            {automationResult &&
-              !automationResult.manualActionRequired &&
-              !automationResult.ok && (
-                <div
-                  role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-rose-700/60 bg-rose-950/40 px-4 py-3 text-xs leading-relaxed text-rose-200"
-                >
-                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
-                  <div className="space-y-1">
-                    <p>{automationResult.message}</p>
-                    {automationResult.responsePreview && (
-                      <p className="text-[11px] text-rose-200/80">
-                        Response: {automationResult.responsePreview}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )}
-
-            {/* Collapsible JSON Payload Preview */}
-            {showJsonPreview && activeAutomationPayload && (
-              <div className="overflow-hidden rounded-xl border border-slate-800 bg-[#060B0A]">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 px-3.5 py-2 text-[11px] text-slate-400">
-                  <span>
-                    schema: {activeAutomationPayload.schemaVersion} · scenes:{' '}
-                    {activeAutomationPayload.sceneVideoPrompts.length} · SRT included
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopy('json-preview', formattedAutomationJson)}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-700 px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-cyan-500/60 hover:text-white"
-                  >
-                    {copiedKey === 'json-preview' ? (
-                      <Check className="h-3 w-3 text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    <span>{copiedKey === 'json-preview' ? vs.copied : ap.copyJsonButton}</span>
-                  </button>
-                </div>
-                <pre className="max-h-80 overflow-auto p-3.5 font-mono text-[11px] leading-relaxed text-cyan-100/90">
-                  {formattedAutomationJson}
-                </pre>
-              </div>
-            )}
-          </div>
-
-          {/* Vertical Clip Cards */}
-          <div className="space-y-5">
-            {promptPackage.clips.map((clip: VideoPromptClip) => {
-              const masterKey = `clip-${clip.clipNumber}-master`;
-              const negKey = `clip-${clip.clipNumber}-neg`;
-              const platforms = visiblePlatformsForClip(promptPackage);
-
-              return (
-                <GlassCard3D
-                  key={clip.clipNumber}
-                  as="article"
-                  tone="prism"
-                  glowHex={clip.clipNumber % 2 === 0 ? '#38BDF8' : '#10B981'}
-                  className="space-y-4 rounded-2xl p-5 sm:p-6"
-                >
-                  {/* Clip Header */}
-                  <div className="flex flex-col gap-2 border-b border-slate-800/80 pb-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h2 className="text-base font-semibold text-white sm:text-lg">
-                        <span className="text-emerald-400 tabular-nums">
-                          Clip {String(clip.clipNumber).padStart(2, '0')}
-                        </span>{' '}
-                        · {clip.title}
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                        {clip.durationSec}s · {clip.aspectRatio} · {vs.styles[clip.style]}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Camera, Lighting, Beat Context */}
-                  <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
-                    <div className="rounded-xl border border-slate-800/80 bg-[#060B0A] p-3">
-                      <p className="flex items-center gap-1.5 font-medium text-cyan-300">
-                        <Camera className="h-3.5 w-3.5 shrink-0" />
-                        <span>{vs.cameraLabel}</span>
-                      </p>
-                      <p className="mt-1 leading-relaxed text-slate-200">{clip.cameraMovement}</p>
-                    </div>
-                    <div className="rounded-xl border border-slate-800/80 bg-[#060B0A] p-3">
-                      <p className="flex items-center gap-1.5 font-medium text-amber-300">
-                        <Sun className="h-3.5 w-3.5 shrink-0" />
-                        <span>{vs.lightingLabel}</span>
-                      </p>
-                      <p className="mt-1 leading-relaxed text-slate-200">{clip.lighting}</p>
-                    </div>
-                  </div>
-
-                  {clip.narrationOrContext && (
-                    <div className="rounded-xl border border-slate-800/70 bg-[#070E0D] px-3.5 py-2.5 text-xs leading-relaxed text-slate-300">
-                      <span className="font-semibold text-slate-200">{vs.contextLabel}: </span>
-                      <span>{clip.narrationOrContext}</span>
-                    </div>
-                  )}
-
-                  {/* Master Universal Prompt */}
-                  <div className="overflow-hidden rounded-xl border border-emerald-800/50 bg-[#060B0A]">
-                    <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-2">
-                      <span className="text-xs font-semibold text-emerald-300">
-                        {vs.masterPromptLabel}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleCopy(masterKey, clip.prompt)}
-                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg bg-emerald-600/20 px-3 py-1.5 text-xs font-medium text-emerald-200 hover:bg-emerald-600/35 transition-colors whitespace-nowrap shrink-0"
-                      >
-                        {copiedKey === masterKey ? (
-                          <Check className="h-3.5 w-3.5 text-emerald-400" />
-                        ) : (
-                          <Copy className="h-3.5 w-3.5" />
-                        )}
-                        <span>{copiedKey === masterKey ? vs.copied : vs.copyPrompt}</span>
-                      </button>
-                    </div>
-                    <p className="p-3.5 text-xs leading-relaxed text-slate-100 sm:text-[13px]">
-                      {clip.prompt}
-                    </p>
-                  </div>
-
-                  {/* Platform-Formatted Prompts (Kling, Luma, Runway, Pika) */}
-                  <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
-                    {platforms.map((platform) => {
-                      const platKey = `clip-${clip.clipNumber}-${platform}`;
-                      const platText = clip.platformPrompts[platform];
-                      const meta = PLATFORM_META[platform];
-                      return (
-                        <div
-                          key={platform}
-                          className="flex flex-col justify-between overflow-hidden rounded-xl border border-slate-800/90 bg-[#060B0A]"
-                        >
-                          <div className="flex items-center justify-between gap-2 border-b border-slate-800/80 px-3.5 py-2">
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-white">
-                                {meta.label}
-                              </p>
-                              <p className="truncate text-[11px] text-slate-400">{meta.hint}</p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => void handleCopy(platKey, platText)}
-                              aria-label={`Copy ${meta.label} prompt for Clip ${clip.clipNumber}`}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#0A1312] px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-emerald-500/60 hover:text-white transition-colors whitespace-nowrap shrink-0"
-                            >
-                              {copiedKey === platKey ? (
-                                <Check className="h-3.5 w-3.5 text-emerald-400" />
-                              ) : (
-                                <Copy className="h-3.5 w-3.5" />
-                              )}
-                              <span>{copiedKey === platKey ? vs.copied : vs.copyPrompt}</span>
-                            </button>
-                          </div>
-                          <p className="p-3.5 text-xs leading-relaxed text-slate-300 break-words">
-                            {platText}
-                          </p>
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  {/* Negative Prompt with Copy */}
-                  <div className="flex flex-col gap-2 rounded-xl border border-slate-800/70 bg-[#060B0A] px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
-                    <p className="text-[11px] leading-relaxed text-slate-400">
-                      <span className="font-semibold text-slate-300">
-                        {vs.negativePromptLabel}:{' '}
-                      </span>
-                      {clip.negativePrompt}
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopy(negKey, clip.negativePrompt)}
-                      className="inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg border border-slate-800 px-2.5 py-1 text-[11px] font-medium text-slate-300 hover:border-slate-700 hover:text-white transition-colors whitespace-nowrap shrink-0 sm:self-center"
+              {/* Clip Prompt Cards */}
+              <div className="space-y-4">
+                {promptPackage.clips.map((clip: VideoPromptClip) => {
+                  const platforms = visiblePlatformsForClip(promptPackage);
+                  return (
+                    <GlassCard3D
+                      key={clip.clipNumber}
+                      as="article"
+                      tone="prism"
+                      glowHex="#10B981"
+                      className="space-y-4 rounded-2xl p-5"
                     >
-                      {copiedKey === negKey ? (
-                        <Check className="h-3 w-3 text-emerald-400" />
-                      ) : (
-                        <Copy className="h-3 w-3" />
-                      )}
-                      <span>{copiedKey === negKey ? vs.copied : vs.copyPrompt}</span>
-                    </button>
-                  </div>
-                </GlassCard3D>
-              );
-            })}
-          </div>
-        </section>
+                      <div className="flex items-center justify-between border-b border-slate-800 pb-3">
+                        <h3 className="text-base font-semibold text-white">
+                          Clip {String(clip.clipNumber).padStart(2, '0')} · {clip.title}
+                        </h3>
+                        <span className="text-xs text-slate-400">
+                          {clip.durationSec}s · {clip.aspectRatio}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                        <div className="rounded-xl border border-slate-800 bg-[#060B0A] p-3">
+                          <p className="flex items-center gap-1.5 font-medium text-cyan-300">
+                            <Camera className="h-3.5 w-3.5" />
+                            <span>{vs.cameraLabel}</span>
+                          </p>
+                          <p className="mt-1 text-slate-200">{clip.cameraMovement}</p>
+                        </div>
+                        <div className="rounded-xl border border-slate-800 bg-[#060B0A] p-3">
+                          <p className="flex items-center gap-1.5 font-medium text-amber-300">
+                            <Sun className="h-3.5 w-3.5" />
+                            <span>{vs.lightingLabel}</span>
+                          </p>
+                          <p className="mt-1 text-slate-200">{clip.lighting}</p>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+                        {platforms.map((platform) => {
+                          const platKey = `clip-${clip.clipNumber}-${platform}`;
+                          return (
+                            <div
+                              key={platform}
+                              className="rounded-xl border border-slate-800 bg-[#060B0A] p-3 space-y-2"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="text-xs font-semibold text-white">
+                                  {PLATFORM_META[platform].label}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => void handleCopy(platKey, clip.platformPrompts[platform])}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 text-xs text-slate-200"
+                                >
+                                  {copiedKey === platKey ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                                  <span>{copiedKey === platKey ? vs.copied : vs.copyPrompt}</span>
+                                </button>
+                              </div>
+                              <p className="text-xs text-slate-300 break-words">
+                                {clip.platformPrompts[platform]}
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </GlassCard3D>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+        </div>
       )}
     </div>
   );

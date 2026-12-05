@@ -5,6 +5,7 @@ import {
   parseProjectPrompt,
   buildDeterministicWebsite,
   buildDeterministicAndroid,
+  buildDeterministicGame,
   analyzeProjectDiagnostics,
   autoRepairProject,
   assembleLivePreviewHtml,
@@ -33,6 +34,10 @@ async function runTests() {
   const parsedHi = parseProjectPrompt('एक आधुनिक खरीदारी वेबसाइट बनाएं');
   assert.equal(parsedHi.language, 'hi');
   assert.equal(parsedHi.projectType, 'website');
+
+  const parsedGame = parseProjectPrompt('નવી સાયબર આર્કેડ ગેમ બનાવો');
+  assert.equal(parsedGame.projectType, 'game');
+  assert.equal(parsedGame.language, 'gu');
   console.log('✓ Prompt parsing passed');
 
   console.log('--- 2. Testing buildDeterministicWebsite ---');
@@ -40,10 +45,17 @@ async function runTests() {
   assert.ok(webFiles['index.html']);
   assert.ok(webFiles['styles.css']);
   assert.ok(webFiles['app.js']);
+  assert.ok(webFiles['.replit']);
+  assert.ok(webFiles['n8n-workflow.json']);
   assert.ok(webFiles['README.md']);
   assert.ok(webFiles['index.html'].includes('Test Shop'));
   assert.ok(webFiles['index.html'].includes('tailwindcss'));
   assert.ok(webFiles['index.html'].includes('<meta name="viewport"'));
+  assert.ok(webFiles['index.html'].includes('id="features"'));
+  assert.ok(webFiles['index.html'].includes('id="faq"'));
+  assert.ok(webFiles['index.html'].includes('id="errContactEmail"'));
+  assert.ok(webFiles['index.html'].includes('id="contactSuccessBanner"'));
+  assert.ok(!webFiles['app.js'].includes('alert('), 'Website JS must not use window.alert');
   console.log('✓ Deterministic website structure passed');
 
   console.log('--- 3. Testing buildDeterministicAndroid ---');
@@ -52,9 +64,81 @@ async function runTests() {
   assert.ok(androidFiles['app/build.gradle.kts']);
   assert.ok(androidFiles['app/src/main/AndroidManifest.xml']);
   assert.ok(androidFiles['app/src/main/java/com/zenvora/app/MainActivity.kt']);
+  assert.ok(androidFiles['.replit']);
+  assert.ok(androidFiles['n8n-workflow.json']);
   assert.ok(androidFiles['app/src/main/AndroidManifest.xml'].includes('android.intent.action.MAIN'));
   assert.ok(androidFiles['app/src/main/java/com/zenvora/app/MainActivity.kt'].includes('ComponentActivity'));
+  assert.ok(androidFiles['index.html'].includes('data-screen="home"'));
+  assert.ok(androidFiles['index.html'].includes('data-screen="explore"'));
+  assert.ok(androidFiles['index.html'].includes('data-screen="saved"'));
+  assert.ok(androidFiles['index.html'].includes('data-screen="profile"'));
+  assert.ok(androidFiles['index.html'].includes('id="taskChecklist"'));
+  assert.ok(androidFiles['index.html'].includes('id="savedBookmarksList"'));
+  assert.ok(androidFiles['app.js'].includes('localStorage'));
+  assert.ok(!androidFiles['app.js'].includes('alert('), 'App JS must not use window.alert');
+  for (const lang of ['gu', 'hi', 'en'] as const) {
+    const langAppFiles = buildDeterministicAndroid('App Test', 'general', lang, 'Mobile app test');
+    const langDiags = analyzeProjectDiagnostics('android', langAppFiles);
+    assert.equal(langDiags.filter(d => d.severity === 'error').length, 0, `Android (${lang}) should have zero errors`);
+  }
   console.log('✓ Deterministic Android structure passed');
+
+  console.log('--- 3b. Testing buildDeterministicGame ---');
+  const gameFiles = buildDeterministicGame('Cyber Gem Runner', 'arcade', 'en', 'Game test');
+  assert.ok(gameFiles['index.html']);
+  assert.ok(gameFiles['game.js']);
+  assert.ok(gameFiles['styles.css']);
+  assert.ok(gameFiles['.replit']);
+  assert.ok(gameFiles['n8n-workflow.json']);
+  assert.ok(gameFiles['manifest.json']);
+  assert.ok(gameFiles['README.md']);
+  assert.ok(gameFiles['index.html'].includes('<canvas id="gameCanvas"'));
+  assert.ok(gameFiles['index.html'].includes('id="hudWave"'));
+  assert.ok(gameFiles['index.html'].includes('id="hudTimer"'));
+  assert.ok(gameFiles['index.html'].includes('id="hudCombo"'));
+  assert.ok(gameFiles['game.js'].includes('requestAnimationFrame'));
+  const gameDiags = analyzeProjectDiagnostics('game', gameFiles);
+  assert.equal(gameDiags.filter(d => d.severity === 'error').length, 0);
+
+  const racingGame = buildDeterministicGame('Highway Racer', 'arcade', 'gu', 'કાર રેસિંગ ગેમ બનાવો');
+  assert.ok(racingGame['index.html'].includes('NITRO'), 'Racing theme should expose NITRO action');
+  assert.ok(racingGame['index.html'].includes('id="btnJump"'), 'Game should include mobile Jump button');
+  assert.ok(racingGame['index.html'].includes('રમત શરૂ કરો'), 'Gujarati game should use localized start CTA');
+  assert.ok(racingGame['game.js'].includes('triggerJump'), 'Game loop should implement jump physics');
+  assert.equal(analyzeProjectDiagnostics('game', racingGame).filter(d => d.severity === 'error').length, 0);
+
+  const forestGame = buildDeterministicGame('Jungle Ninja', 'arcade', 'hi', 'जंगल में दौड़ने वाला निंजा गेम');
+  assert.ok(forestGame['index.html'].includes('DASH'), 'Forest theme should expose DASH action');
+  assert.ok(forestGame['index.html'].includes('id="btnJump"'), 'Forest game should include mobile Jump button');
+  assert.equal(analyzeProjectDiagnostics('game', forestGame).filter(d => d.severity === 'error').length, 0);
+
+  const elephantGame = buildDeterministicGame('Elephant Jungle Run', 'arcade', 'gu', 'હાથીની જંગલ ગેમ બનાવો');
+  assert.ok(elephantGame['game.js'].includes('"elephant"') || elephantGame['game.js'].includes("'elephant'"), 'Elephant prompt should select elephant heroType');
+  assert.ok(elephantGame['game.js'].includes('quadraticCurveTo'), 'Elephant/grass renderer should draw curved Canvas shapes');
+  assert.ok(elephantGame['game.js'].includes('createRadialGradient'), 'Game should use multi-stop radial gradients');
+  assert.ok(elephantGame['game.js'].includes('createLinearGradient'), 'Game should use multi-stop linear gradients');
+  assert.ok(elephantGame['game.js'].includes('ellipse'), 'Game should use organic ellipse shapes');
+  assert.ok(elephantGame['game.js'].includes('arc'), 'Game should use arc shapes for eyes/coins/flares');
+  assert.ok(!elephantGame['game.js'].includes('fillRect(player'), 'Player must never be drawn as a plain fillRect box');
+  assert.ok(!elephantGame['game.js'].includes('fillRect(-17'), 'Hazard must never be drawn as a plain fillRect box');
+  assert.ok(!elephantGame['game.js'].includes('fillRect(-13'), 'Hazard inner box must not exist');
+  for (const btnId of ['btnLeft', 'btnJump', 'btnAction', 'btnRight', 'btnPause', 'btnQuickRestart']) {
+    assert.ok(elephantGame['index.html'].includes(`id="${btnId}"`), `Missing mobile/HUD control button: ${btnId}`);
+  }
+  assert.ok(elephantGame['index.html'].includes('રમત શરૂ કરો'), 'Gujarati elephant game should include Gujarati Start CTA');
+  assert.equal(analyzeProjectDiagnostics('game', elephantGame).filter(d => d.severity === 'error').length, 0);
+
+  new Function(elephantGame['game.js']);
+
+  const universalGame = await generateUniversalProject('હાથી અને સિંહની જંગલ ગેમ', 'game', 'gu');
+  assert.equal(universalGame.projectType, 'game');
+  assert.equal(universalGame.modelUsed, 'playstore-canvas-engine');
+  assert.ok(universalGame.files['index.html'].includes('<canvas id="gameCanvas"'));
+  assert.ok(universalGame.files['game.js'].includes('triggerJump'));
+  assert.ok(universalGame.files['game.js'].includes('createRadialGradient'));
+  assert.ok(universalGame.files['game.js'].includes('elephant'));
+  new Function(universalGame.files['game.js']);
+  console.log('✓ Deterministic Game structure & diagnostics passed');
 
   console.log('--- 4. Testing analyzeProjectDiagnostics ---');
   const cleanDiags = analyzeProjectDiagnostics('website', webFiles);
@@ -114,6 +198,20 @@ async function runTests() {
   };
   const androidPreview = assembleLivePreviewHtml(androidMock);
   assert.ok(androidPreview.includes('Jetpack Compose'));
+  assert.ok(androidPreview.includes('data-screen="home"'));
+  assert.ok(androidPreview.includes('data-screen="explore"'));
+  assert.ok(androidPreview.includes('switchScreen'));
+
+  const gameMock: AppBuilderProject = {
+    ...mockProject,
+    id: 'test-game-1',
+    projectType: 'game',
+    files: gameFiles,
+  };
+  const gamePreview = assembleLivePreviewHtml(gameMock);
+  assert.ok(gamePreview.includes('<canvas id="gameCanvas"'));
+  assert.ok(gamePreview.includes('requestAnimationFrame'));
+  assert.ok(gamePreview.includes('hudScore'));
   console.log('✓ Live preview assembly passed');
 
   console.log('--- 8. Testing SQLite persistence layer ---');

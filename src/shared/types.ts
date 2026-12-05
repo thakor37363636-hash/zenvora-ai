@@ -1075,11 +1075,213 @@ export interface OrchestrationRun {
 
 export type VideoStyle = 'cartoon' | '3d' | 'realistic';
 
-export type VideoAspectRatio = '9:16' | '16:9';
+export type VideoAspectRatio = '9:16' | '16:9' | '1:1';
+
+export type VideoResolution = '720p' | '1080p';
 
 export type VideoPlatform = 'kling' | 'luma' | 'runway' | 'pika';
 
 export type VideoPlatformSelection = VideoPlatform | 'all';
+
+export type CartoonExpression =
+  | 'happy'
+  | 'sad'
+  | 'angry'
+  | 'surprised'
+  | 'talking'
+  | 'thinking';
+
+export type CartoonAction =
+  | 'walk'
+  | 'run'
+  | 'jump'
+  | 'dance'
+  | 'wave'
+  | 'talk'
+  | 'idle';
+
+export type CartoonSpecies = 'human' | 'robot' | 'elephant' | 'lion' | 'bird' | 'dog';
+
+export type CartoonBodyBuild = 'slim' | 'standard' | 'broad' | 'compact';
+
+export type CartoonHairStyle =
+  | 'spiky'
+  | 'bob'
+  | 'turban'
+  | 'cap'
+  | 'crown'
+  | 'wig'
+  | 'ponytail'
+  | 'bald';
+
+export type CartoonAccessory =
+  | 'none'
+  | 'glasses'
+  | 'mustache'
+  | 'scarf'
+  | 'crown'
+  | 'badge';
+
+export type CartoonBackgroundType =
+  | 'village'
+  | 'forest'
+  | 'courtroom'
+  | 'darbar'
+  | 'city'
+  | 'school'
+  | 'river'
+  | 'night'
+  | 'space';
+
+export type CartoonTimeOfDay = 'dawn' | 'day' | 'golden-hour' | 'night';
+
+export type CartoonRenderEngine = '3d-pbr' | '2d-cartoon' | 'wan-kaggle-bridge';
+
+export type CartoonCameraMotion =
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'pan-left'
+  | 'pan-right'
+  | 'follow-speaker'
+  | 'static';
+
+export type CartoonTransitionType =
+  | 'crossfade'
+  | 'slide-left'
+  | 'wipe-right'
+  | 'zoom-crossfade';
+
+export type CartoonWeatherType = 'clear' | 'sunbeams' | 'rain' | 'fireflies' | 'stars';
+
+export type CartoonBgmStyle = 'cheerful' | 'epic' | 'calm' | 'none';
+
+export type GeminiVoiceName = 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
+
+export interface CartoonCharacterSpec {
+  id: string;
+  name: string;
+  role: string;
+  species: CartoonSpecies;
+  bodyBuild: CartoonBodyBuild;
+  hairStyle: CartoonHairStyle;
+  accessory: CartoonAccessory;
+  shirtColor: string;
+  pantsColor: string;
+  accentColor: string;
+  skinTone: string;
+  hairColor: string;
+  scale: number;
+  voiceGender: 'male' | 'female' | 'child';
+  voicePitch: number;
+  voiceRate: number;
+  geminiVoiceName: GeminiVoiceName;
+}
+
+export interface CartoonSceneActorState {
+  characterId: string;
+  action: CartoonAction;
+  expression: CartoonExpression;
+  startX: number; // Normalized 0.08 to 0.92 across stage width
+  targetX: number; // Normalized 0.08 to 0.92 across stage width
+  yOffset: number; // Pixel offset from ground plane
+  facing: -1 | 1; // 1 = right, -1 = left
+}
+
+export interface CartoonSceneSpec {
+  id: string;
+  sceneNumber: number;
+  title: string;
+  background: CartoonBackgroundType;
+  timeOfDay?: CartoonTimeOfDay;
+  durationSec: number;
+  camera: CartoonCameraMotion;
+  transition: CartoonTransitionType;
+  weather: CartoonWeatherType;
+  speakerCharacterId: string;
+  dialogue: string;
+  caption: string;
+  actors: CartoonSceneActorState[];
+  aiClipUrl?: string;
+  aiClipModel?: string;
+  aiClipStatus?: 'idle' | 'rendering' | 'ready' | 'error';
+  aiClipError?: string;
+}
+
+export interface WanWorkerConfigStatus {
+  configured: boolean;
+  hasWorkerUrl: boolean;
+  hasToken: boolean;
+  workerHost?: string;
+  modelPreference: 'wan2.2-ti2v-5b' | 'wan2.1-t2v-1.3b';
+  keySource: 'session' | 'env' | 'none';
+}
+
+export interface WanSceneRenderResult {
+  sceneNumber: number;
+  ok: boolean;
+  modelUsed?: string;
+  videoUrl?: string;
+  durationSec?: number;
+  latencyMs?: number;
+  error?: string;
+}
+
+export interface WanBatchRenderOutcome {
+  ok: boolean;
+  connected: boolean;
+  workerHost?: string;
+  modelUsed?: string;
+  stitchedVideoUrl?: string;
+  sceneResults: WanSceneRenderResult[];
+  message: string;
+  fallbackNotice: string;
+}
+
+export interface CartoonStoryProject {
+  id: string;
+  workspaceId?: string;
+  title: string;
+  storyPrompt: string;
+  language: LanguageCode;
+  style: VideoStyle;
+  renderEngine?: CartoonRenderEngine;
+  aspectRatio: VideoAspectRatio;
+  resolution: VideoResolution;
+  bgMusicStyle: CartoonBgmStyle;
+  characters: CartoonCharacterSpec[];
+  scenes: CartoonSceneSpec[];
+  engineUsed: 'gemini' | 'openrouter' | 'local-fallback';
+  modelUsed: string;
+  fallbackUsed: boolean;
+  fallbackReason?: string;
+  wanOutcome?: WanBatchRenderOutcome;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CartoonStoryProjectSummary {
+  id: string;
+  workspaceId: string;
+  title: string;
+  storyPrompt: string;
+  language: LanguageCode;
+  aspectRatio: VideoAspectRatio;
+  resolution: VideoResolution;
+  sceneCount: number;
+  characterCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CartoonTtsResult {
+  ok: boolean;
+  audioBase64?: string;
+  mimeType?: 'audio/wav';
+  modelUsed?: string;
+  voiceName?: GeminiVoiceName;
+  fallbackToBrowserSpeech: boolean;
+  reason?: string;
+}
 
 export interface VideoPromptClip {
   clipNumber: number;
@@ -1600,7 +1802,7 @@ export interface VisionImageAnalysisResult {
   secretExposed: false;
 }
 
-export type AppBuilderProjectType = 'website' | 'android' | 'fullstack';
+export type AppBuilderProjectType = 'website' | 'android' | 'fullstack' | 'game';
 export type AppBuilderBuildStatus = 'ready' | 'generating' | 'error' | 'repaired';
 
 export interface AppBuilderDiagnostic {

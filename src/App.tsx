@@ -51,6 +51,7 @@ import type {
   ActivepiecesDispatchResult,
   AgentId,
   AgentRun,
+  AppBuilderProject,
   AutonomousTask,
   ChatMessage,
   Conversation,
@@ -75,6 +76,7 @@ import type {
   SystemHealth,
   TaskDispatchAgentId,
   TaskPlan,
+  VideoPromptPackage,
   WorkspaceBudgetConfig,
   WorkspaceUsageSummary,
 } from './shared/types.ts';
@@ -145,6 +147,8 @@ export default function App() {
   const [setupOpen, setSetupOpen] = useState(false);
   const [openVoiceOnChat, setOpenVoiceOnChat] = useState(false);
   const [chatDraftPrompt, setChatDraftPrompt] = useState<string | null>(null);
+  const [autoFlowVideoPackage, setAutoFlowVideoPackage] = useState<VideoPromptPackage | null>(null);
+  const [autoFlowBuilderProject, setAutoFlowBuilderProject] = useState<AppBuilderProject | null>(null);
 
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -2220,6 +2224,16 @@ export default function App() {
                   setOpenVoiceOnChat(true);
                   setActiveTab('chat');
                 }}
+                onOpenVideoFromAutoFlow={(pkg) => {
+                  setAutoFlowVideoPackage(pkg);
+                  setActiveTab('prompts');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
+                onOpenProjectFromAutoFlow={(proj) => {
+                  setAutoFlowBuilderProject(proj);
+                  setActiveTab('builder');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
               />
             )}
 
@@ -2229,11 +2243,17 @@ export default function App() {
                 language={language}
                 onChangeLanguage={handleChangeLanguage}
                 onCopied={() => showToast(t.feedback.copied)}
+                initialPromptPackage={autoFlowVideoPackage}
+                onConsumeInitialPackage={() => setAutoFlowVideoPackage(null)}
               />
             )}
 
             {activeTab === 'builder' && (
-              <AppBuilder language={language} />
+              <AppBuilder
+                language={language}
+                initialProject={autoFlowBuilderProject}
+                onConsumeInitialProject={() => setAutoFlowBuilderProject(null)}
+              />
             )}
 
             {activeTab === 'chat' && (

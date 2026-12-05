@@ -279,6 +279,7 @@ export interface TranslationBundle {
     subtitle: string;
     websiteTab: string;
     androidTab: string;
+    gameTab: string;
     fullstackTab: string;
     promptPlaceholder: string;
     generateBtn: string;
@@ -794,7 +795,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       title: 'ZENVORA App Builder',
       subtitle: 'One-prompt autonomous Website and Android App creation, live preview, diagnostics, and export',
       websiteTab: 'Website',
-      androidTab: 'Android App',
+      androidTab: 'App',
+      gameTab: 'Game',
       fullstackTab: 'Full Project',
       promptPlaceholder: 'Describe your website or Android app in English, Hindi, or Gujarati...',
       generateBtn: 'Build Project',
@@ -1306,7 +1308,8 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
       title: 'ज़ेनवोरा ऐप बिल्डर',
       subtitle: 'एक प्रॉम्प्ट से वेबसाइट और एंड्रॉयड ऐप निर्माण, लाइव प्रीव्यू, जांच और ZIP डाउनलोड',
       websiteTab: 'वेबसाइट',
-      androidTab: 'एंड्रॉयड ऐप',
+      androidTab: 'ऐप',
+      gameTab: 'गेम',
       fullstackTab: 'फुल प्रोजेक्ट',
       promptPlaceholder: 'अपनी वेबसाइट या ऐप का विवरण हिन्दी, गुजराती या अंग्रेजी में लिखें...',
       generateBtn: 'प्रोजेक्ट बनाएं',
@@ -1817,8 +1820,9 @@ export const TRANSLATIONS: Record<LanguageCode, TranslationBundle> = {
     appBuilder: {
       title: 'ઝેનવોરા એપ બિલ્ડર',
       subtitle: 'એક પ્રોમ્પ્ટથી વેબસાઇટ અને એન્ડ્રોઇડ એપ નિર્માણ, લાઇવ પ્રિવ્યુ, ખામી નિવારણ અને ZIP ડાઉનલોડ',
-      websiteTab: 'વેબસાઇટ',
-      androidTab: 'એન્ડ્રોઇડ એપ',
+      websiteTab: 'વેબસાઈટ',
+      androidTab: 'એપ',
+      gameTab: 'ગેમ',
       fullstackTab: 'સંપૂર્ણ પ્રોજેક્ટ',
       promptPlaceholder: 'તમારી વેબસાઇટ અથવા એપનું વર્ણન ગુજરાતી, હિન્દી કે અંગ્રેજીમાં લખો...',
       generateBtn: 'પ્રોજેક્ટ બનાવો',

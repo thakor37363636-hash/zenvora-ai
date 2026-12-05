@@ -211,7 +211,9 @@ export function inferVideoPromptOptions(
 
   let aspectRatio: VideoAspectRatio = input.aspectRatio ?? '16:9';
   if (!input.aspectRatio) {
-    if (/9\s*:\s*16|vertical|reels|shorts|tiktok|portrait|વર્ટિકલ|રીલ્સ/i.test(raw)) {
+    if (/1\s*:\s*1|square|instagram|ચોરસ/i.test(raw)) {
+      aspectRatio = '1:1';
+    } else if (/9\s*:\s*16|vertical|reels|shorts|tiktok|portrait|વર્ટિકલ|રીલ્સ/i.test(raw)) {
       aspectRatio = '9:16';
     } else if (/16\s*:\s*9|widescreen|landscape|youtube|cinema/i.test(raw)) {
       aspectRatio = '16:9';

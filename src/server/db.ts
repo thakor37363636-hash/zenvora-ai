@@ -38,6 +38,8 @@ import type {
   AutonomousTaskStep,
   BrowserActionLog,
   BrowserScreenshot,
+  CartoonStoryProject,
+  CartoonStoryProjectSummary,
   ChatMessage,
   Conversation,
   ExecutionAuditEntry,
@@ -411,6 +413,21 @@ db.exec(`
     files_json TEXT NOT NULL,
     build_status TEXT NOT NULL DEFAULT 'ready',
     test_results_json TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+
+  CREATE TABLE IF NOT EXISTS cartoon_projects (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL DEFAULT 'default',
+    title TEXT NOT NULL,
+    story_prompt TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT 'gu',
+    style TEXT NOT NULL DEFAULT 'cartoon',
+    aspect_ratio TEXT NOT NULL DEFAULT '9:16',
+    resolution TEXT NOT NULL DEFAULT '720p',
+    bg_music_style TEXT NOT NULL DEFAULT 'cheerful',
+    project_json TEXT NOT NULL,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );
@@ -4388,6 +4405,110 @@ export function deleteAppBuilderProject(id: string, workspaceId = 'default'): bo
   const info = stmt.run(id, workspaceId) as { changes?: number };
   return (info?.changes ?? 0) > 0;
 }
+
+// ============================================================================
+// CARTOON STUDIO PROJECTS CRUD FUNCTIONS
+// ============================================================================
+
+export function saveCartoonProject(
+  project: CartoonStoryProject,
+  workspaceId = 'default'
+): CartoonStoryProject {
+  const now = new Date().toISOString();
+  const normalized: CartoonStoryProject = {
+    ...project,
+    workspaceId,
+    createdAt: project.createdAt || now,
+    updatedAt: now,
+  };
+  db.prepare(`
+    INSERT OR REPLACE INTO cartoon_projects (
+      id, workspace_id, title, story_prompt, language, style, aspect_ratio, resolution, bg_music_style, project_json, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    normalized.id,
+    workspaceId,
+    normalized.title,
+    normalized.storyPrompt,
+    normalized.language,
+    normalized.style,
+    normalized.aspectRatio,
+    normalized.resolution,
+    normalized.bgMusicStyle,
+    JSON.stringify(normalized),
+    normalized.createdAt,
+    normalized.updatedAt
+  );
+  return normalized;
+}
+
+export function getCartoonProject(id: string, workspaceId = 'default'): CartoonStoryProject | null {
+  const row = db
+    .prepare(
+      `SELECT project_json, workspace_id, created_at, updated_at FROM cartoon_projects WHERE id = ? AND workspace_id = ?`
+    )
+    .get(id, workspaceId) as
+    | { project_json: string; workspace_id: string; created_at: string; updated_at: string }
+    | undefined;
+  if (!row) return null;
+  try {
+    const parsed = JSON.parse(row.project_json) as CartoonStoryProject;
+    return {
+      ...parsed,
+      workspaceId: row.workspace_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function listCartoonProjects(workspaceId = 'default'): CartoonStoryProjectSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT id, workspace_id, title, story_prompt, language, aspect_ratio, resolution, project_json, created_at, updated_at
+       FROM cartoon_projects
+       WHERE workspace_id = ?
+       ORDER BY updated_at DESC
+       LIMIT 40`
+    )
+    .all(workspaceId) as Array<Record<string, unknown>>;
+
+  return rows.map((row) => {
+    let sceneCount = 0;
+    let characterCount = 0;
+    try {
+      const parsed = JSON.parse(String(row.project_json || '{}')) as Partial<CartoonStoryProject>;
+      sceneCount = Array.isArray(parsed.scenes) ? parsed.scenes.length : 0;
+      characterCount = Array.isArray(parsed.characters) ? parsed.characters.length : 0;
+    } catch {
+      sceneCount = 0;
+      characterCount = 0;
+    }
+    return {
+      id: String(row.id),
+      workspaceId: String(row.workspace_id),
+      title: String(row.title),
+      storyPrompt: String(row.story_prompt),
+      language: (row.language as LanguageCode) || 'gu',
+      aspectRatio: (row.aspect_ratio as CartoonStoryProjectSummary['aspectRatio']) || '9:16',
+      resolution: (row.resolution as CartoonStoryProjectSummary['resolution']) || '720p',
+      sceneCount,
+      characterCount,
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+    };
+  });
+}
+
+export function deleteCartoonProject(id: string, workspaceId = 'default'): boolean {
+  const info = db
+    .prepare(`DELETE FROM cartoon_projects WHERE id = ? AND workspace_id = ?`)
+    .run(id, workspaceId) as { changes?: number };
+  return (info?.changes ?? 0) > 0;
+}
+
 
 
 

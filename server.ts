@@ -67,6 +67,10 @@ import {
   listAppBuilderProjects,
   updateAppBuilderProject,
   deleteAppBuilderProject,
+  saveCartoonProject,
+  getCartoonProject,
+  listCartoonProjects,
+  deleteCartoonProject,
 } from './src/server/db.ts';
 import {
   generateUniversalProject,
@@ -172,6 +176,10 @@ import {
 } from './src/server/modalVideoService.ts';
 import { generateVideoPromptPackage } from './src/server/videoPromptService.ts';
 import {
+  generateCartoonStoryProject,
+  synthesizeCartoonSpeech,
+} from './src/server/cartoonStudioService.ts';
+import {
   AGENT_EXECUTION_CONTRACTS,
   listAgentExecutionContracts,
   validateExecutionInput,
@@ -185,7 +193,10 @@ import type {
   AgentId,
   BrowserActionLog,
   BrowserScreenshot,
+  CartoonBgmStyle,
+  CartoonStoryProject,
   ExecutionAuditEntry,
+  GeminiVoiceName,
   KgEntityType,
   KgTrustLevel,
   LanguageCode,
@@ -204,6 +215,7 @@ import type {
   VideoPlatformSelection,
   VideoPromptClip,
   VideoPromptPackage,
+  VideoResolution,
   AppBuilderProject,
   VideoStyle,
 } from './src/shared/types.ts';
@@ -5886,7 +5898,7 @@ export async function createApp(options: CreateAppOptions = {}) {
     const style = validStyles.includes(req.body?.style)
       ? (req.body.style as VideoStyle)
       : undefined;
-    const validRatios: VideoAspectRatio[] = ['9:16', '16:9'];
+    const validRatios: VideoAspectRatio[] = ['9:16', '16:9', '1:1'];
     const aspectRatio = validRatios.includes(req.body?.aspectRatio)
       ? (req.body.aspectRatio as VideoAspectRatio)
       : undefined;
@@ -6045,6 +6057,193 @@ export async function createApp(options: CreateAppOptions = {}) {
     res.json({
       ok: true,
       modalStatus,
+      workspaceId,
+    });
+  });
+
+  // ============================================================================
+  // ZENVORA AI — CARTOON VIDEO CREATION STUDIO (STORY -> SCENES + TTS + SAVE)
+  // ============================================================================
+
+  app.post('/api/cartoon-studio/generate', async (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const storyPrompt = typeof req.body?.storyPrompt === 'string' ? req.body.storyPrompt.trim() : '';
+    if (!storyPrompt) {
+      res.status(400).json({ error: 'Please enter a story or cartoon scene prompt.' });
+      return;
+    }
+    if (storyPrompt.length > 5000) {
+      res.status(400).json({ error: 'Story prompt exceeds 5,000 character limit.' });
+      return;
+    }
+
+    const language = resolveRequestLanguage(req);
+    const validStyles: VideoStyle[] = ['cartoon', '3d', 'realistic'];
+    const style = validStyles.includes(req.body?.style)
+      ? (req.body.style as VideoStyle)
+      : 'cartoon';
+    const validRatios: VideoAspectRatio[] = ['9:16', '16:9', '1:1'];
+    const aspectRatio = validRatios.includes(req.body?.aspectRatio)
+      ? (req.body.aspectRatio as VideoAspectRatio)
+      : '9:16';
+    const validResolutions: VideoResolution[] = ['720p', '1080p'];
+    const resolution = validResolutions.includes(req.body?.resolution)
+      ? (req.body.resolution as VideoResolution)
+      : '720p';
+    const validBgm: CartoonBgmStyle[] = ['cheerful', 'epic', 'calm', 'none'];
+    const bgMusicStyle = validBgm.includes(req.body?.bgMusicStyle)
+      ? (req.body.bgMusicStyle as CartoonBgmStyle)
+      : 'cheerful';
+
+    const sceneCount =
+      typeof req.body?.sceneCount === 'number' && Number.isFinite(req.body.sceneCount)
+        ? req.body.sceneCount
+        : undefined;
+    const durationPerScene =
+      typeof req.body?.durationPerScene === 'number' && Number.isFinite(req.body.durationPerScene)
+        ? req.body.durationPerScene
+        : undefined;
+    const preferLlm = req.body?.preferLlm === undefined ? true : Boolean(req.body.preferLlm);
+    const autoSave = req.body?.save !== false;
+
+    const abortController = new AbortController();
+    const handleDisconnect = () => {
+      if (!res.writableEnded) {
+        abortController.abort(new Error('Client disconnected during cartoon story generation'));
+      }
+    };
+    res.on('close', handleDisconnect);
+
+    try {
+      const usageBefore = getWorkspaceUsageSummary(workspaceId);
+      const result = await generateCartoonStoryProject({
+        storyPrompt,
+        language: req.body?.language ? language : undefined,
+        style,
+        aspectRatio,
+        resolution,
+        bgMusicStyle,
+        sceneCount,
+        durationPerScene,
+        preferLlm,
+        budgetExceeded: usageBefore.budgetExceeded,
+        budgetReason: usageBefore.budgetReason,
+        parentSignal: abortController.signal,
+      });
+
+      const saved = autoSave
+        ? saveCartoonProject(result.project, workspaceId)
+        : result.project;
+
+      recordApiUsageEvent({
+        workspaceId,
+        provider: result.project.engineUsed === 'local-fallback' ? 'local-rag' : result.project.engineUsed,
+        model: result.project.modelUsed,
+        scope: 'cartoon-studio',
+        routeKind: result.project.engineUsed === 'local-fallback' ? 'local' : 'llm',
+        inputTokensEst: result.inputTokens,
+        outputTokensEst: result.outputTokens,
+        estimatedCostUsd: result.estimatedCostUsd,
+        latencyMs: result.latencyMs,
+        status: 'ok',
+      });
+
+      if (!res.writableEnded) {
+        res.json({
+          ok: true,
+          project: saved,
+          workspaceId,
+        });
+      }
+    } catch (error) {
+      if (!res.writableEnded) {
+        res.status(500).json({
+          error: error instanceof Error ? error.message : 'Failed to generate cartoon project.',
+        });
+      }
+    } finally {
+      res.off('close', handleDisconnect);
+    }
+  });
+
+  app.post('/api/cartoon-studio/tts', async (req: Request, res: Response) => {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) {
+      res.status(400).json({ error: 'Text is required for speech synthesis.' });
+      return;
+    }
+    if (text.length > 1000) {
+      res.status(400).json({ error: 'Dialogue text exceeds 1,000 character limit.' });
+      return;
+    }
+
+    const language = resolveRequestLanguage(req);
+    const voiceName = typeof req.body?.voiceName === 'string'
+      ? (req.body.voiceName as GeminiVoiceName)
+      : 'Puck';
+    const styleHint = typeof req.body?.styleHint === 'string' ? req.body.styleHint : undefined;
+
+    const result = await synthesizeCartoonSpeech({
+      text,
+      language,
+      voiceName,
+      styleHint,
+    });
+
+    res.json(result);
+  });
+
+  app.get('/api/cartoon-studio/projects', (_req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const projects = listCartoonProjects(workspaceId);
+    res.json({
+      ok: true,
+      projects,
+      workspaceId,
+    });
+  });
+
+  app.get('/api/cartoon-studio/projects/:id', (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const project = getCartoonProject(req.params.id, workspaceId);
+    if (!project) {
+      res.status(404).json({ error: 'Cartoon project not found.' });
+      return;
+    }
+    res.json({
+      ok: true,
+      project,
+      workspaceId,
+    });
+  });
+
+  app.post('/api/cartoon-studio/projects', (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const raw = req.body?.project as CartoonStoryProject | undefined;
+    if (!raw || typeof raw !== 'object' || !Array.isArray(raw.scenes) || !Array.isArray(raw.characters)) {
+      res.status(400).json({ error: 'Valid cartoon project with characters and scenes is required.' });
+      return;
+    }
+    const toSave: CartoonStoryProject = {
+      ...raw,
+      id: typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : `cartoon_${Date.now()}`,
+      title: typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : 'Untitled Cartoon',
+      storyPrompt: typeof raw.storyPrompt === 'string' ? raw.storyPrompt : '',
+    };
+    const saved = saveCartoonProject(toSave, workspaceId);
+    res.json({
+      ok: true,
+      project: saved,
+      workspaceId,
+    });
+  });
+
+  app.delete('/api/cartoon-studio/projects/:id', (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const deleted = deleteCartoonProject(req.params.id, workspaceId);
+    res.json({
+      ok: true,
+      deleted,
       workspaceId,
     });
   });

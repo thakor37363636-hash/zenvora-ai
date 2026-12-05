@@ -15,10 +15,15 @@ import type {
   BrowserRunReport,
   BrowserScreenshot,
   BrowserSessionInfo,
+  CartoonBgmStyle,
+  CartoonStoryProject,
+  CartoonStoryProjectSummary,
+  CartoonTtsResult,
   ChatMessage,
   ConfirmationGateCategory,
   Conversation,
   GeminiTestResult,
+  GeminiVoiceName,
   KgEntity,
   KgEntityDetail,
   KgEntityType,
@@ -57,6 +62,7 @@ import type {
   VideoAspectRatio,
   VideoPlatformSelection,
   VideoPromptPackage,
+  VideoResolution,
   VideoStyle,
   VisionHealthStatus,
   VisionImageAnalysisResult,
@@ -1373,4 +1379,70 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  generateCartoonStory: (payload: {
+    storyPrompt: string;
+    language?: LanguageCode;
+    style?: VideoStyle;
+    aspectRatio?: VideoAspectRatio;
+    resolution?: VideoResolution;
+    bgMusicStyle?: CartoonBgmStyle;
+    sceneCount?: number;
+    durationPerScene?: number;
+    preferLlm?: boolean;
+    save?: boolean;
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      project: CartoonStoryProject;
+      workspaceId: string;
+    }>('/api/cartoon-studio/generate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  synthesizeCartoonSpeech: (payload: {
+    text: string;
+    language?: LanguageCode;
+    voiceName?: GeminiVoiceName;
+    styleHint?: string;
+  }) =>
+    apiFetch<CartoonTtsResult>('/api/cartoon-studio/tts', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listCartoonProjects: () =>
+    apiFetch<{
+      ok: boolean;
+      projects: CartoonStoryProjectSummary[];
+      workspaceId: string;
+    }>('/api/cartoon-studio/projects'),
+
+  getCartoonProject: (id: string) =>
+    apiFetch<{
+      ok: boolean;
+      project: CartoonStoryProject;
+      workspaceId: string;
+    }>(`/api/cartoon-studio/projects/${encodeURIComponent(id)}`),
+
+  saveCartoonProject: (project: CartoonStoryProject) =>
+    apiFetch<{
+      ok: boolean;
+      project: CartoonStoryProject;
+      workspaceId: string;
+    }>('/api/cartoon-studio/projects', {
+      method: 'POST',
+      body: JSON.stringify({ project }),
+    }),
+
+  deleteCartoonProject: (id: string) =>
+    apiFetch<{
+      ok: boolean;
+      deleted: boolean;
+      workspaceId: string;
+    }>(`/api/cartoon-studio/projects/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
 };
+

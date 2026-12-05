@@ -17,12 +17,15 @@ import { useState, type FormEvent } from 'react';
 import type { TranslationBundle } from '../i18n/translations.ts';
 import type {
   AgentId,
+  AppBuilderProject,
   Conversation,
   GeminiTestResult,
   LanguageCode,
   SystemHealth,
+  VideoPromptPackage,
 } from '../shared/types.ts';
 import { AGENT_VISUALS, SPECIALIST_AGENTS } from './AgentMeta.ts';
+import { AutoFlowQuickRunner } from './AutoFlowPanel.tsx';
 import { GlassCard3D } from './GlassCard3D.tsx';
 import { HolographicOrb3D } from './HolographicOrb3D.tsx';
 
@@ -44,6 +47,8 @@ interface HomeDashboardProps {
   onOpenSetup: () => void;
   onOpenVideoStudio?: () => void;
   onOpenVoiceChat?: () => void;
+  onOpenVideoFromAutoFlow?: (pkg: VideoPromptPackage) => void;
+  onOpenProjectFromAutoFlow?: (project: AppBuilderProject) => void;
 }
 
 const CORE_PILLAR_AGENTS: AgentId[] = [
@@ -74,6 +79,8 @@ export function HomeDashboard({
   onOpenSetup,
   onOpenVideoStudio,
   onOpenVoiceChat,
+  onOpenVideoFromAutoFlow,
+  onOpenProjectFromAutoFlow,
 }: HomeDashboardProps) {
   const [quickPrompt, setQuickPrompt] = useState('');
   const [showAllAgents, setShowAllAgents] = useState(true);
@@ -253,6 +260,15 @@ export function HomeDashboard({
           </div>
         </div>
       </section>
+
+      {/* Auto Flow Quick-Run Pipeline (One-Prompt Generation + Export) */}
+      {onOpenVideoFromAutoFlow && onOpenProjectFromAutoFlow && (
+        <AutoFlowQuickRunner
+          language={language}
+          onOpenVideoInStudio={onOpenVideoFromAutoFlow}
+          onOpenProjectInBuilder={onOpenProjectFromAutoFlow}
+        />
+      )}
 
       {/* 4-Column Persistent Database Metrics Row */}
       <section className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
