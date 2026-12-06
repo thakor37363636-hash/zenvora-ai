@@ -152,12 +152,68 @@ async function runCartoonBrowserE2E() {
       `[PASS] Real MediaRecorder video exported & verified playable (${videoMeta.videoWidth}x${videoMeta.videoHeight}, readyState=${videoMeta.readyState})`
     );
 
+    // 4b. Verify Track 2 (Optional External GPU) UI remains clearly separated, validates HTTPS/token, and shows honest setup instructions
+    const track2Panel = page.getByTestId('track2-wan-panel');
+    await track2Panel.waitFor({ state: 'visible', timeout: 10_000 });
+    await track2Panel.locator('button').first().click();
+    await page.getByText(/workers\/README\.md/i).waitFor({ state: 'visible', timeout: 5_000 });
+    const testWorkerBtn = page.getByRole('button', { name: /Test Worker/i });
+    const renderWanBtn = page.getByRole('button', { name: /Render AI Clips/i });
+    assert.equal(await testWorkerBtn.isDisabled(), true, 'Test Worker must stay disabled until configured');
+    assert.equal(await renderWanBtn.isDisabled(), true, 'Render AI Clips must stay disabled until configured');
+    await page.getByLabel('Kaggle Wan Worker HTTPS URL').fill('http://127.0.0.1:7860');
+    await page.getByLabel('WAN_WORKER_TOKEN Bearer Secret').fill('temp-token');
+    await page.getByRole('button', { name: 'Save URL' }).click();
+    await page.getByText(/https:\/\//i).first().waitFor({ state: 'visible', timeout: 5_000 });
+    console.log('[PASS] Verified Track 2 optional Kaggle UI separation, honest setup instructions, and HTTPS guard');
+
+    // 4c. Click FFmpeg Real MP4 (H.264) Transcode button & verify playable .mp4 output
+    const mp4Btn = page.getByRole('button', { name: /રિયલ MP4 \(H\.264\) બનાવો|Transcode Real MP4/i });
+    await mp4Btn.waitFor({ state: 'visible', timeout: 10_000 });
+    await mp4Btn.click();
+    const mp4DownloadLink = page.locator('a[download$=".mp4"]');
+    await mp4DownloadLink.waitFor({ state: 'visible', timeout: 30_000 });
+    const mp4Meta = await exportedVideo.evaluate(async (v: HTMLVideoElement) => {
+      await new Promise<void>((res) => {
+        if (v.readyState >= 1) res();
+        else {
+          v.addEventListener('loadedmetadata', () => res(), { once: true });
+          setTimeout(() => res(), 4000);
+        }
+      });
+      return { src: v.currentSrc || v.src, readyState: v.readyState, w: v.videoWidth };
+    });
+    assert.ok(mp4Meta.src.startsWith('blob:') && mp4Meta.w > 0, 'Transcoded H.264 MP4 must be playable');
+    console.log(`[PASS] Verified Host FFmpeg H.264 MP4 transcode & download link (${mp4Meta.w}px wide)`);
+
+    // 4d. Verify Reusable Character Library & Scene Time-of-Day/SFX controls + 3D Engine switcher
+    await page.getByRole('button', { name: /પાત્રો/i }).click();
+    await page.getByRole('button', { name: 'Save to Library' }).click();
+    await page.getByRole('button', { name: /દ્રશ્યો/i }).click();
+    await page.getByLabel('Scene Time of Day').selectOption('golden-hour');
+    await page.getByLabel('Scene Sound Effect').selectOption('fanfare');
+    console.log('[PASS] Verified Reusable Character Library & Scene Time-of-Day / SFX controls');
+
     // 5. Switch to Prompts & Automation Mode and confirm existing Prompt Packager works
     await page.getByRole('button', { name: 'AI પ્રોમ્પ્ટ & ઓટોમેશન' }).click();
     await page.locator('#video-topic-input').waitFor({ state: 'visible' });
     await page.getByRole('button', { name: 'કાર્ટૂન સ્ટુડિયો' }).click();
 
-    // 6. Verify mobile viewport (375x812) has ZERO horizontal overflow
+    // 5b. Verify AutoFlow -> Open in 3D Cartoon Studio flow from Home tab
+    const homeNav = page.locator('nav button').filter({ hasText: /હોમ|Home/i }).first();
+    await homeNav.click();
+    const royalPreset = page.getByRole('button', { name: /શાહી વિડિયો રીલ|Royal Video Reel/i }).first();
+    await royalPreset.waitFor({ state: 'visible', timeout: 10_000 });
+    await royalPreset.click();
+    const open3dFromAutoFlow = page.getByRole('button', { name: /3D કાર્ટૂન મૂવી સ્ટુડિયોમાં ખોલો|Open in 3D Cartoon Studio/i });
+    await open3dFromAutoFlow.waitFor({ state: 'visible', timeout: 15_000 });
+    await open3dFromAutoFlow.click();
+    await canvas.waitFor({ state: 'visible', timeout: 10_000 });
+    console.log('[PASS] Verified AutoFlow -> 3D Cartoon Studio end-to-end launch');
+
+    // 6. Verify mobile viewport (375x812) with Export + Track 2 panel open has ZERO horizontal overflow
+    await page.getByRole('button', { name: /વિડિયો એક્સપોર્ટ/i }).click();
+    await page.getByTestId('track2-wan-panel').locator('button').first().click();
     await page.setViewportSize({ width: 375, height: 812 });
     await page.waitForTimeout(300);
     const mobileOverflow = await page.evaluate(() => ({

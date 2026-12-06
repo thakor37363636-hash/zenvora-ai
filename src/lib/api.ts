@@ -16,10 +16,14 @@ import type {
   BrowserScreenshot,
   BrowserSessionInfo,
   CartoonBgmStyle,
+  CartoonExportMp4Result,
+  CartoonRenderEngine,
   CartoonStoryProject,
   CartoonStoryProjectSummary,
   CartoonTtsResult,
   ChatMessage,
+  WanBatchRenderOutcome,
+  WanWorkerConfigStatus,
   ConfirmationGateCategory,
   Conversation,
   GeminiTestResult,
@@ -1384,6 +1388,7 @@ export const api = {
     storyPrompt: string;
     language?: LanguageCode;
     style?: VideoStyle;
+    renderEngine?: CartoonRenderEngine;
     aspectRatio?: VideoAspectRatio;
     resolution?: VideoResolution;
     bgMusicStyle?: CartoonBgmStyle;
@@ -1443,6 +1448,72 @@ export const api = {
       workspaceId: string;
     }>(`/api/cartoon-studio/projects/${encodeURIComponent(id)}`, {
       method: 'DELETE',
+    }),
+
+  exportCartoonMp4: (payload: {
+    videoBase64: string;
+    srtText?: string;
+    filenameBase?: string;
+  }) =>
+    apiFetch<CartoonExportMp4Result>('/api/cartoon-studio/export-mp4', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getWanWorkerConfig: () =>
+    apiFetch<{
+      ok: boolean;
+      workerStatus: WanWorkerConfigStatus;
+      workspaceId: string;
+    }>('/api/cartoon-studio/worker-config'),
+
+  saveWanWorkerConfig: (payload: {
+    workerUrl: string;
+    token?: string;
+    modelPreference?: 'wan2.2-ti2v-5b' | 'wan2.1-t2v-1.3b';
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      workerStatus: WanWorkerConfigStatus;
+      workspaceId: string;
+    }>('/api/cartoon-studio/worker-config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  clearWanWorkerConfig: () =>
+    apiFetch<{
+      ok: boolean;
+      workerStatus: WanWorkerConfigStatus;
+      workspaceId: string;
+    }>('/api/cartoon-studio/worker-config', {
+      method: 'DELETE',
+    }),
+
+  probeWanWorker: () =>
+    apiFetch<
+      import('../shared/types').WanWorkerProbeResult & {
+        workerStatus: WanWorkerConfigStatus;
+        workspaceId: string;
+      }
+    >('/api/cartoon-studio/worker-probe', {
+      method: 'POST',
+    }),
+
+  renderWanScenes: (payload: {
+    project: CartoonStoryProject;
+    sceneKeyframes?: Record<number, string>;
+    negativePrompt?: string;
+    seed?: number;
+  }) =>
+    apiFetch<{
+      ok: boolean;
+      wanOutcome: WanBatchRenderOutcome;
+      workerStatus: WanWorkerConfigStatus;
+      workspaceId: string;
+    }>('/api/cartoon-studio/render-wan-scenes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };
 

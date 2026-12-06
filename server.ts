@@ -182,6 +182,14 @@ import {
   synthesizeCartoonSpeech,
 } from './src/server/cartoonStudioService.ts';
 import {
+  clearWorkspaceWanWorkerConfig,
+  getWanWorkerConfigStatus,
+  probeWanWorker,
+  renderWanScenesBatch,
+  setWorkspaceWanWorkerConfig,
+  transcodeCartoonVideoToMp4,
+} from './src/server/wanVideoService.ts';
+import {
   AGENT_EXECUTION_CONTRACTS,
   listAgentExecutionContracts,
   validateExecutionInput,
@@ -196,6 +204,7 @@ import type {
   BrowserActionLog,
   BrowserScreenshot,
   CartoonBgmStyle,
+  CartoonRenderEngine,
   CartoonStoryProject,
   ExecutionAuditEntry,
   GeminiVoiceName,
@@ -432,6 +441,7 @@ export interface CreateAppOptions {
   allowLoopbackForTest?: boolean;
   automationFetchForTest?: typeof fetch;
   modalFetchForTest?: typeof fetch;
+  wanFetchForTest?: typeof fetch;
   activepiecesFetchForTest?: typeof fetch;
   synthesizeRunner?: (prompt: string, systemInstruction: string) => Promise<string>;
   planRunner?: PlanGeneratorFn;
@@ -441,6 +451,8 @@ export interface CreateAppOptions {
 export async function createApp(options: CreateAppOptions = {}) {
   const app = express();
   const httpServer = http.createServer(app);
+  app.use('/api/cartoon-studio/export-mp4', express.json({ limit: '50mb' }));
+  app.use('/api/cartoon-studio/render-wan-scenes', express.json({ limit: '24mb' }));
   app.use(express.json({ limit: '4mb' }));
 
   if (!options.skipReconcileOnBoot) {
@@ -6080,10 +6092,16 @@ export async function createApp(options: CreateAppOptions = {}) {
     }
 
     const language = resolveRequestLanguage(req);
+    const validEngines: CartoonRenderEngine[] = ['3d-pbr', '2d-cartoon', 'wan-kaggle-bridge'];
+    const renderEngine = validEngines.includes(req.body?.renderEngine)
+      ? (req.body.renderEngine as CartoonRenderEngine)
+      : undefined;
     const validStyles: VideoStyle[] = ['cartoon', '3d', 'realistic'];
     const style = validStyles.includes(req.body?.style)
       ? (req.body.style as VideoStyle)
-      : 'cartoon';
+      : renderEngine === '2d-cartoon'
+      ? 'cartoon'
+      : '3d';
     const validRatios: VideoAspectRatio[] = ['9:16', '16:9', '1:1'];
     const aspectRatio = validRatios.includes(req.body?.aspectRatio)
       ? (req.body.aspectRatio as VideoAspectRatio)
@@ -6122,6 +6140,7 @@ export async function createApp(options: CreateAppOptions = {}) {
         storyPrompt,
         language: req.body?.language ? language : undefined,
         style,
+        renderEngine,
         aspectRatio,
         resolution,
         bgMusicStyle,
@@ -6246,6 +6265,132 @@ export async function createApp(options: CreateAppOptions = {}) {
     res.json({
       ok: true,
       deleted,
+      workspaceId,
+    });
+  });
+
+  app.post('/api/cartoon-studio/export-mp4', async (req: Request, res: Response) => {
+    const videoBase64 = typeof req.body?.videoBase64 === 'string' ? req.body.videoBase64 : '';
+    const srtText = typeof req.body?.srtText === 'string' ? req.body.srtText.slice(0, 40_000) : undefined;
+    const filenameBase = typeof req.body?.filenameBase === 'string' ? req.body.filenameBase : undefined;
+    if (!videoBase64.trim()) {
+      res.status(400).json({ ok: false, error: 'videoBase64 payload is required.' });
+      return;
+    }
+    try {
+      const result = await transcodeCartoonVideoToMp4({
+        videoBase64,
+        srtText,
+        filenameBase,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(422).json({
+        ok: false,
+        error: err instanceof Error ? err.message : 'FFmpeg MP4 conversion failed.',
+      });
+    }
+  });
+
+  app.get('/api/cartoon-studio/worker-config', (_req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    res.json({
+      ok: true,
+      workerStatus: getWanWorkerConfigStatus(workspaceId),
+      workspaceId,
+    });
+  });
+
+  app.post('/api/cartoon-studio/worker-config', async (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const saved = await setWorkspaceWanWorkerConfig(workspaceId, {
+      workerUrl: typeof req.body?.workerUrl === 'string' ? req.body.workerUrl : '',
+      token: typeof req.body?.token === 'string' ? req.body.token : '',
+      modelPreference:
+        req.body?.modelPreference === 'wan2.1-t2v-1.3b' ? 'wan2.1-t2v-1.3b' : 'wan2.2-ti2v-5b',
+      allowLoopbackForTest: options.allowLoopbackForTest,
+    });
+    if (!saved.ok) {
+      res.status(400).json({
+        ok: false,
+        error: saved.error,
+        workerStatus: saved.status,
+        workspaceId,
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      workerStatus: saved.status,
+      workspaceId,
+    });
+  });
+
+  app.delete('/api/cartoon-studio/worker-config', (_req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const workerStatus = clearWorkspaceWanWorkerConfig(workspaceId);
+    res.json({
+      ok: true,
+      workerStatus,
+      workspaceId,
+    });
+  });
+
+  app.post('/api/cartoon-studio/worker-probe', async (_req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const probe = await probeWanWorker(workspaceId, {
+      allowLoopbackForTest: options.allowLoopbackForTest,
+      fetchImpl: options.wanFetchForTest,
+    });
+    res.json({
+      ...probe,
+      workerStatus: getWanWorkerConfigStatus(workspaceId),
+      workspaceId,
+    });
+  });
+
+  app.post('/api/cartoon-studio/render-wan-scenes', async (req: Request, res: Response) => {
+    const workspaceId = getRequestAuthContext(res).workspaceId;
+    const project = req.body?.project as CartoonStoryProject | undefined;
+    if (!project || !Array.isArray(project.scenes) || project.scenes.length === 0) {
+      res.status(400).json({ ok: false, error: 'Cartoon project with scenes is required.' });
+      return;
+    }
+    const rawKeyframes =
+      req.body?.sceneKeyframes && typeof req.body.sceneKeyframes === 'object'
+        ? (req.body.sceneKeyframes as Record<string, unknown>)
+        : {};
+    const sceneKeyframes: Record<number, string> = {};
+    for (const [k, v] of Object.entries(rawKeyframes)) {
+      const n = Number(k);
+      if (Number.isFinite(n) && typeof v === 'string' && v.length < 4_000_000) {
+        sceneKeyframes[n] = v;
+      }
+    }
+    const negativePrompt =
+      typeof req.body?.negativePrompt === 'string'
+        ? req.body.negativePrompt.slice(0, 1000)
+        : undefined;
+    const rawSeed = req.body?.seed;
+    const seed =
+      typeof rawSeed === 'number' && Number.isFinite(rawSeed) && rawSeed >= 0
+        ? Math.trunc(rawSeed)
+        : undefined;
+    const language = resolveRequestLanguage(req, project.language);
+    const outcome = await renderWanScenesBatch({
+      workspaceId,
+      project,
+      sceneKeyframes,
+      negativePrompt,
+      seed,
+      language,
+      allowLoopbackForTest: options.allowLoopbackForTest,
+      fetchImpl: options.wanFetchForTest,
+    });
+    res.json({
+      ok: outcome.ok,
+      wanOutcome: outcome,
+      workerStatus: getWanWorkerConfigStatus(workspaceId),
       workspaceId,
     });
   });

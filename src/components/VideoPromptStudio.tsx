@@ -2,15 +2,18 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  Box,
   Camera,
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clapperboard,
+  Clock,
   Code2,
   Copy,
   CopyPlus,
+  Cpu,
   Download,
   ExternalLink,
   Film,
@@ -22,6 +25,7 @@ import {
   Pause,
   Play,
   Plus,
+  RefreshCw,
   RotateCcw,
   Save,
   Send,
@@ -44,6 +48,15 @@ import { api } from '../lib/api.ts';
 import { buildAutoFlowBundleFromVideo } from '../lib/autoFlowExport.ts';
 import { CartoonAudioEngine } from '../lib/cartoonAudio.ts';
 import {
+  Cartoon3dStageRenderer,
+  type Cartoon3dDiagnostics,
+} from '../lib/cartoon3dEngine.ts';
+import {
+  instantiateCharacterFromLibrary,
+  listAllLibraryCharacters,
+  saveCustomCharacterToLibrary,
+} from '../lib/cartoonCharacterLibrary.ts';
+import {
   buildProjectTimeline,
   findSceneAtTime,
   getCartoonCanvasDimensions,
@@ -64,13 +77,17 @@ import type {
   CartoonBgmStyle,
   CartoonBodyBuild,
   CartoonCameraMotion,
+  CartoonCharacterLibraryEntry,
   CartoonCharacterSpec,
   CartoonExpression,
   CartoonHairStyle,
+  CartoonRenderEngine,
   CartoonSceneSpec,
+  CartoonSoundEffect,
   CartoonSpecies,
   CartoonStoryProject,
   CartoonStoryProjectSummary,
+  CartoonTimeOfDay,
   CartoonTransitionType,
   CartoonWeatherType,
   GeminiVoiceName,
@@ -85,6 +102,9 @@ import type {
   VideoPromptPackage,
   VideoResolution,
   VideoStyle,
+  WanBatchRenderOutcome,
+  WanWorkerConfigStatus,
+  WanWorkerProbeResult,
 } from '../shared/types.ts';
 import { AutoFlowExportToolbar } from './AutoFlowPanel.tsx';
 import { CartoonCharacterSvg } from './CartoonCharacterSvg.tsx';
@@ -97,6 +117,15 @@ interface VideoPromptStudioProps {
   onCopied: () => void;
   initialPromptPackage?: VideoPromptPackage | null;
   onConsumeInitialPackage?: () => void;
+  initialCartoonProject?: CartoonStoryProject | null;
+  onConsumeInitialCartoonProject?: () => void;
+  initialCartoonRequest?: {
+    storyPrompt: string;
+    language: LanguageCode;
+    renderEngine?: CartoonRenderEngine;
+    autoGenerate?: boolean;
+  } | null;
+  onConsumeInitialCartoonRequest?: () => void;
 }
 
 const PLATFORM_META: Record<VideoPlatform, { label: string; hint: string }> = {
@@ -116,6 +145,7 @@ const BACKGROUND_OPTIONS: Array<{ value: CartoonBackgroundType; label: string }>
   { value: 'village', label: 'ગામ / Village' },
   { value: 'forest', label: 'જંગલ / Forest' },
   { value: 'river', label: 'નદી કિનારો / River' },
+  { value: 'mountain', label: 'પર્વત ખીણ / Mountain Valley' },
   { value: 'school', label: 'શાળા / School' },
   { value: 'city', label: 'શહેર / City' },
   { value: 'night', label: 'રાત / Starry Night' },
@@ -125,6 +155,7 @@ const BACKGROUND_OPTIONS: Array<{ value: CartoonBackgroundType; label: string }>
 const ACTION_OPTIONS: Array<{ value: CartoonAction; label: string }> = [
   { value: 'walk', label: 'Walk (ચાલવું)' },
   { value: 'run', label: 'Run (દોડવું)' },
+  { value: 'sit', label: 'Sit (બેસવું)' },
   { value: 'jump', label: 'Jump (કૂદવું)' },
   { value: 'dance', label: 'Dance (નાચવું)' },
   { value: 'wave', label: 'Wave (હાથ હલાવવો)' },
@@ -165,11 +196,31 @@ const WEATHER_OPTIONS: Array<{ value: CartoonWeatherType; label: string }> = [
   { value: 'stars', label: 'Twinkle Stars' },
 ];
 
+const TIME_OF_DAY_OPTIONS: Array<{ value: CartoonTimeOfDay; label: string }> = [
+  { value: 'day', label: 'Daylight (દિવસ)' },
+  { value: 'dawn', label: 'Dawn (સવાર)' },
+  { value: 'golden-hour', label: 'Golden Sunset (સાંજ)' },
+  { value: 'night', label: 'Night (રાત)' },
+];
+
+const SFX_OPTIONS: Array<{ value: CartoonSoundEffect; label: string }> = [
+  { value: 'none', label: 'None' },
+  { value: 'chime', label: 'Story Chime' },
+  { value: 'fanfare', label: 'Royal Fanfare' },
+  { value: 'footsteps', label: 'Footsteps' },
+  { value: 'gavel', label: 'Courtroom Gavel' },
+  { value: 'thunder', label: 'Thunder' },
+];
+
 const SPECIES_OPTIONS: Array<{ value: CartoonSpecies; label: string }> = [
   { value: 'human', label: 'Human (માનવ)' },
   { value: 'robot', label: 'Robot (રોબોટ)' },
   { value: 'elephant', label: 'Elephant (હાથી)' },
   { value: 'lion', label: 'Lion (સિંહ)' },
+  { value: 'dog', label: 'Dog (કૂતરો)' },
+  { value: 'bird', label: 'Bird (પક્ષી)' },
+  { value: 'monkey', label: 'Monkey (વાંદરો)' },
+  { value: 'deer', label: 'Deer (હરણ)' },
 ];
 
 const HAIR_OPTIONS: Array<{ value: CartoonHairStyle; label: string }> = [
@@ -405,13 +456,17 @@ export function VideoPromptStudio({
   onCopied,
   initialPromptPackage = null,
   onConsumeInitialPackage,
+  initialCartoonProject = null,
+  onConsumeInitialCartoonProject,
+  initialCartoonRequest = null,
+  onConsumeInitialCartoonRequest,
 }: VideoPromptStudioProps) {
   const vs = t.videoStudio;
   const ap = vs.automationPanel;
   const mp = vs.modalPanel;
   const ui = getCartoonUiStrings(language);
 
-  // Studio Top-Level Mode ('cartoon' interactive 2D animation studio vs 'prompts' external video prompts)
+  // Studio Top-Level Mode ('cartoon' interactive 3D/2D animation studio vs 'prompts' external video prompts)
   const [studioMode, setStudioMode] = useState<'cartoon' | 'prompts'>('cartoon');
   const [editorTab, setEditorTab] = useState<'scenes' | 'characters' | 'export'>('scenes');
 
@@ -426,6 +481,13 @@ export function VideoPromptStudio({
   const [savedProjects, setSavedProjects] = useState<CartoonStoryProjectSummary[]>([]);
   const [savingProject, setSavingProject] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [diagnostics3d, setDiagnostics3d] = useState<Cartoon3dDiagnostics | null>(null);
+
+  // Reusable Character Library state
+  const [libraryEntries, setLibraryEntries] = useState<CartoonCharacterLibraryEntry[]>(() =>
+    listAllLibraryCharacters()
+  );
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
 
   // Playback & Timeline state
   const [activeSceneIndex, setActiveSceneIndex] = useState<number>(0);
@@ -437,15 +499,19 @@ export function VideoPromptStudio({
   const [currentTimeSec, setCurrentTimeSec] = useState<number>(0);
   const [voiceEnabled, setVoiceEnabled] = useState<boolean>(true);
   const [musicEnabled, setMusicEnabled] = useState<boolean>(true);
+  const [audioMuted, setAudioMuted] = useState<boolean>(false);
+  const [voiceVolume, setVoiceVolume] = useState<number>(0.92);
+  const [musicVolume, setMusicVolume] = useState<number>(0.45);
   const [preferGeminiTts, setPreferGeminiTts] = useState<boolean>(true);
   const [speechStatusText, setSpeechStatusText] = useState<string | null>(null);
 
-  // Export State (MediaRecorder real-time rendering)
+  // Export State (MediaRecorder real-time rendering + Host FFmpeg H.264 MP4)
   const supportedCodecs = useMemo(() => detectSupportedRecordingCodecs(), []);
   const [selectedCodecId, setSelectedCodecId] = useState<SupportedExportCodec['id']>(
     () => supportedCodecs[0]?.id ?? 'webm-vp9'
   );
   const [isExporting, setIsExporting] = useState<boolean>(false);
+  const [transcodingMp4, setTranscodingMp4] = useState<boolean>(false);
   const [exportProgressPct, setExportProgressPct] = useState<number>(0);
   const [exportStatusNote, setExportStatusNote] = useState<string | null>(null);
   const [exportedVideoUrl, setExportedVideoUrl] = useState<string | null>(null);
@@ -453,8 +519,29 @@ export function VideoPromptStudio({
   const [exportedExtension, setExportedExtension] = useState<'webm' | 'mp4'>('webm');
   const [exportedSizeKb, setExportedSizeKb] = useState<number>(0);
 
-  // Canvas & Audio Refs
+  // Track 2: Optional Free Kaggle Wan 2.2 / 2.1 GPU Bridge
+  const [wanPanelOpen, setWanPanelOpen] = useState<boolean>(false);
+  const [wanStatus, setWanStatus] = useState<WanWorkerConfigStatus | null>(null);
+  const [wanProbeInfo, setWanProbeInfo] = useState<WanWorkerProbeResult | null>(null);
+  const [wanUrlInput, setWanUrlInput] = useState<string>('');
+  const [wanTokenInput, setWanTokenInput] = useState<string>('');
+  const [wanModelPref, setWanModelPref] = useState<'wan2.2-ti2v-5b' | 'wan2.1-t2v-1.3b'>(
+    'wan2.2-ti2v-5b'
+  );
+  const [wanSeedInput, setWanSeedInput] = useState<string>('');
+  const [wanNegativePromptInput, setWanNegativePromptInput] = useState<string>(
+    'blurry, watermark, static image, distorted faces, text overlay'
+  );
+  const [savingWanConfig, setSavingWanConfig] = useState<boolean>(false);
+  const [probingWan, setProbingWan] = useState<boolean>(false);
+  const [renderingWan, setRenderingWan] = useState<boolean>(false);
+  const [wanProgressNote, setWanProgressNote] = useState<string | null>(null);
+  const [wanFeedback, setWanFeedback] = useState<string | null>(null);
+  const [wanOutcome, setWanOutcome] = useState<WanBatchRenderOutcome | null>(null);
+
+  // Canvas, 3D Renderer & Audio Refs
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const renderer3dRef = useRef<Cartoon3dStageRenderer | null>(null);
   const audioEngineRef = useRef<CartoonAudioEngine | null>(null);
   const animRafRef = useRef<number | null>(null);
   const lastFrameTimeRef = useRef<number>(0);
@@ -465,9 +552,13 @@ export function VideoPromptStudio({
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const exportChunksRef = useRef<BlobPart[]>([]);
   const exportCancelledRef = useRef<boolean>(false);
+  const lastExportedBlobRef = useRef<Blob | null>(null);
 
   if (!audioEngineRef.current && typeof window !== 'undefined') {
     audioEngineRef.current = new CartoonAudioEngine();
+  }
+  if (!renderer3dRef.current && typeof window !== 'undefined') {
+    renderer3dRef.current = new Cartoon3dStageRenderer();
   }
 
   const timeline = useMemo(() => buildProjectTimeline(project.scenes), [project.scenes]);
@@ -475,6 +566,8 @@ export function VideoPromptStudio({
     () => getCartoonCanvasDimensions(project.aspectRatio, project.resolution),
     [project.aspectRatio, project.resolution]
   );
+  const activeRenderEngine: CartoonRenderEngine =
+    project.renderEngine ?? (project.style === 'cartoon' ? '2d-cartoon' : '3d-pbr');
 
   // Prompt Package state (existing AI Video Prompts / AutoFlow / Webhook / Modal GPU)
   const [topic, setTopic] = useState('');
@@ -526,6 +619,9 @@ export function VideoPromptStudio({
   useEffect(() => {
     void refreshSavedProjects();
     let active = true;
+    if (renderer3dRef.current) {
+      setDiagnostics3d(renderer3dRef.current.getDiagnostics());
+    }
     api
       .getModalConfig()
       .then((res) => {
@@ -534,12 +630,35 @@ export function VideoPromptStudio({
         }
       })
       .catch(() => undefined);
+    api
+      .getWanWorkerConfig()
+      .then((res) => {
+        if (active && res.workerStatus) {
+          setWanStatus(res.workerStatus);
+          setWanModelPref(res.workerStatus.modelPreference);
+        }
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
       audioEngineRef.current?.stopAll();
       if (animRafRef.current) cancelAnimationFrame(animRafRef.current);
+      renderer3dRef.current?.dispose();
+      renderer3dRef.current = null;
     };
   }, [refreshSavedProjects]);
+
+  useEffect(() => {
+    audioEngineRef.current?.setMuted(audioMuted);
+  }, [audioMuted]);
+
+  useEffect(() => {
+    audioEngineRef.current?.setVoiceVolume(voiceVolume);
+  }, [voiceVolume]);
+
+  useEffect(() => {
+    audioEngineRef.current?.setMusicVolume(musicVolume);
+  }, [musicVolume]);
 
   useEffect(() => {
     if (!initialPromptPackage) return;
@@ -552,7 +671,21 @@ export function VideoPromptStudio({
     onConsumeInitialPackage?.();
   }, [initialPromptPackage, onConsumeInitialPackage]);
 
-  // Draw current frame cleanly without triggering state loops
+  useEffect(() => {
+    if (!initialCartoonProject) return;
+    setStudioMode('cartoon');
+    setIsPlaying(false);
+    setProject(initialCartoonProject);
+    setStoryInput(initialCartoonProject.storyPrompt);
+    setCurrentTimeSec(0);
+    playbackTimeRef.current = 0;
+    setActiveSceneIndex(0);
+    setSelectedCharacterId(initialCartoonProject.characters[0]?.id ?? '');
+    setPromptPackage(cartoonProjectToPromptPackage(initialCartoonProject));
+    onConsumeInitialCartoonProject?.();
+  }, [initialCartoonProject, onConsumeInitialCartoonProject]);
+
+  // Draw current frame cleanly using Three.js 3D PBR stage or 2D Canvas engine
   const paintAtTime = useCallback(
     (timeSec: number) => {
       const canvas = canvasRef.current;
@@ -560,13 +693,25 @@ export function VideoPromptStudio({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
       const audioLvl = audioEngineRef.current?.getLiveAudioLevel() ?? 0;
-      const info = renderCartoonFrameAtTime(ctx, project, timeSec, audioLvl);
+      const use3d = activeRenderEngine !== '2d-cartoon';
+      const info =
+        use3d && renderer3dRef.current
+          ? renderer3dRef.current.renderFrame(ctx, project, timeSec, audioLvl)
+          : renderCartoonFrameAtTime(ctx, project, timeSec, audioLvl);
+
+      if (use3d && renderer3dRef.current) {
+        const diag = renderer3dRef.current.getDiagnostics();
+        setDiagnostics3d((prev) =>
+          prev?.fallbackTo2d === diag.fallbackTo2d && prev?.notice === diag.notice ? prev : diag
+        );
+      }
+
       if (info.currentSceneIndex !== lastPaintedSceneIdxRef.current) {
         lastPaintedSceneIdxRef.current = info.currentSceneIndex;
         setActiveSceneIndex(info.currentSceneIndex);
       }
     },
-    [project]
+    [project, activeRenderEngine]
   );
 
   // Redraw canvas immediately when paused and user edits scenes/characters/scrubs
@@ -617,7 +762,7 @@ export function VideoPromptStudio({
     let uiSyncAccum = 0;
 
     const tick = (now: number) => {
-      const dt = Math.min(0.1, Math.max(0.001, (now - lastFrameTimeRef.current) / 1000));
+      const dt = Math.min(0.25, Math.max(0.001, (now - lastFrameTimeRef.current) / 1000));
       lastFrameTimeRef.current = now;
       uiSyncAccum += dt;
 
@@ -628,6 +773,9 @@ export function VideoPromptStudio({
       if (span.scene.id !== lastSpokenSceneIdRef.current) {
         lastSpokenSceneIdRef.current = span.scene.id;
         void triggerSpeechForScene(span.scene);
+        if (!audioMuted && (musicEnabled || voiceEnabled)) {
+          audioEngineRef.current?.playSceneSfx(span.scene.soundEffect);
+        }
       }
 
       paintAtTime(next);
@@ -642,6 +790,11 @@ export function VideoPromptStudio({
 
       if (next >= stopAtTimeRef.current) {
         if (isExporting && mediaRecorderRef.current?.state === 'recording') {
+          try {
+            mediaRecorderRef.current.requestData();
+          } catch {
+            // ignore if unsupported
+          }
           mediaRecorderRef.current.stop();
         }
         setIsPlaying(false);
@@ -664,6 +817,8 @@ export function VideoPromptStudio({
     isPlaying,
     isExporting,
     musicEnabled,
+    voiceEnabled,
+    audioMuted,
     project.bgMusicStyle,
     timeline.spans,
     timeline.totalDurationSec,
@@ -675,53 +830,98 @@ export function VideoPromptStudio({
   // CARTOON STUDIO HANDLERS
   // ============================================================================
 
-  const handleGenerateCartoonStory = async (e?: FormEvent, override?: {
-    prompt?: string;
-    language?: LanguageCode;
-    aspectRatio?: VideoAspectRatio;
-  }) => {
-    e?.preventDefault();
-    const finalPrompt = (override?.prompt ?? storyInput).trim();
-    if (!finalPrompt || generatingCartoon) return;
-
-    setGeneratingCartoon(true);
-    setCartoonError(null);
-    setIsPlaying(false);
-    audioEngineRef.current?.stopAll();
-
-    try {
-      const res = await api.generateCartoonStory({
-        storyPrompt: finalPrompt,
-        language: override?.language ?? language,
-        style: project.style,
-        aspectRatio: override?.aspectRatio ?? project.aspectRatio,
-        resolution: project.resolution,
-        bgMusicStyle: project.bgMusicStyle,
-        preferLlm: preferAiStory,
-        save: true,
-      });
-
-      if (res.project) {
-        setProject(res.project);
-        setPromptPackage(cartoonProjectToPromptPackage(res.project));
-        setTopic(finalPrompt);
-        setCurrentTimeSec(0);
-        setActiveSceneIndex(0);
-        setSelectedCharacterId(res.project.characters[0]?.id ?? '');
-        setExportedVideoUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return null;
-        });
-        void refreshSavedProjects();
+  const handleGenerateCartoonStory = useCallback(
+    async (
+      e?: FormEvent,
+      override?: {
+        prompt?: string;
+        language?: LanguageCode;
+        aspectRatio?: VideoAspectRatio;
+        renderEngine?: CartoonRenderEngine;
       }
-    } catch (err) {
-      setCartoonError(
-        err instanceof Error ? err.message : 'Failed to generate cartoon storyboard.'
-      );
-    } finally {
-      setGeneratingCartoon(false);
+    ) => {
+      e?.preventDefault();
+      const finalPrompt = (override?.prompt ?? storyInput).trim();
+      if (!finalPrompt || generatingCartoon) return;
+
+      const engineToUse = override?.renderEngine ?? activeRenderEngine;
+      const styleToUse: VideoStyle = engineToUse === '2d-cartoon' ? 'cartoon' : '3d';
+
+      setGeneratingCartoon(true);
+      setCartoonError(null);
+      setIsPlaying(false);
+      audioEngineRef.current?.stopAll();
+
+      try {
+        const res = await api.generateCartoonStory({
+          storyPrompt: finalPrompt,
+          language: override?.language ?? language,
+          style: styleToUse,
+          renderEngine: engineToUse,
+          aspectRatio: override?.aspectRatio ?? project.aspectRatio,
+          resolution: project.resolution,
+          bgMusicStyle: project.bgMusicStyle,
+          preferLlm: preferAiStory,
+          save: true,
+        });
+
+        if (res.project) {
+          setProject(res.project);
+          setPromptPackage(cartoonProjectToPromptPackage(res.project));
+          setTopic(finalPrompt);
+          setCurrentTimeSec(0);
+          playbackTimeRef.current = 0;
+          setActiveSceneIndex(0);
+          setSelectedCharacterId(res.project.characters[0]?.id ?? '');
+          lastExportedBlobRef.current = null;
+          setExportedVideoUrl((prev) => {
+            if (prev) URL.revokeObjectURL(prev);
+            return null;
+          });
+          void refreshSavedProjects();
+        }
+      } catch (err) {
+        setCartoonError(
+          err instanceof Error ? err.message : 'Failed to generate cartoon storyboard.'
+        );
+      } finally {
+        setGeneratingCartoon(false);
+      }
+    },
+    [
+      storyInput,
+      generatingCartoon,
+      activeRenderEngine,
+      language,
+      project.aspectRatio,
+      project.resolution,
+      project.bgMusicStyle,
+      preferAiStory,
+      refreshSavedProjects,
+    ]
+  );
+
+  useEffect(() => {
+    if (!initialCartoonRequest) return;
+    setStudioMode('cartoon');
+    setStoryInput(initialCartoonRequest.storyPrompt);
+    if (initialCartoonRequest.renderEngine) {
+      const nextEngine = initialCartoonRequest.renderEngine;
+      setProject((prev) => ({
+        ...prev,
+        renderEngine: nextEngine,
+        style: nextEngine === '2d-cartoon' ? 'cartoon' : '3d',
+      }));
     }
-  };
+    if (initialCartoonRequest.autoGenerate) {
+      void handleGenerateCartoonStory(undefined, {
+        prompt: initialCartoonRequest.storyPrompt,
+        language: initialCartoonRequest.language,
+        renderEngine: initialCartoonRequest.renderEngine ?? '3d-pbr',
+      });
+    }
+    onConsumeInitialCartoonRequest?.();
+  }, [initialCartoonRequest, handleGenerateCartoonStory, onConsumeInitialCartoonRequest]);
 
   const handleSaveProject = async () => {
     if (savingProject) return;
@@ -1080,16 +1280,23 @@ export function VideoPromptStudio({
     setExportProgressPct(0);
     exportChunksRef.current = [];
     exportCancelledRef.current = false;
+    lastExportedBlobRef.current = null;
     setExportedVideoUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return null;
     });
 
     try {
+      if (voiceEnabled && audioEngineRef.current) {
+        await Promise.race([
+          audioEngineRef.current.prefetchProjectAudio(project, preferGeminiTts),
+          new Promise<void>((resolve) => setTimeout(resolve, 2200)),
+        ]);
+      }
       const videoStream = canvas.captureStream(30);
       const audioStream = audioEngineRef.current?.getCaptureAudioStream();
       const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-      if (musicEnabled && audioStream) {
+      if ((musicEnabled || voiceEnabled) && audioStream && audioStream.getAudioTracks().length > 0) {
         audioStream.getAudioTracks().forEach((tr) => tracks.push(tr));
       }
       const combinedStream = new MediaStream(tracks);
@@ -1116,6 +1323,7 @@ export function VideoPromptStudio({
           return;
         }
         const blob = new Blob(exportChunksRef.current, { type: chosenCodec.mimeType });
+        lastExportedBlobRef.current = blob;
         const url = URL.createObjectURL(blob);
         setExportedVideoUrl(url);
         setExportedMimeType(chosenCodec.mimeType);
@@ -1123,7 +1331,7 @@ export function VideoPromptStudio({
         setExportedSizeKb(Math.max(1, Math.round(blob.size / 1024)));
         setExportProgressPct(100);
         setExportStatusNote(
-          `Video rendered honestly (${chosenCodec.extension.toUpperCase()} · ${Math.max(1, Math.round(blob.size / 1024))} KB). Preview and download below.`
+          `Video rendered honestly (${chosenCodec.extension.toUpperCase()} · ${Math.max(1, Math.round(blob.size / 1024))} KB). Preview, transcode to H.264 MP4, or download below.`
         );
       };
 
@@ -1147,6 +1355,189 @@ export function VideoPromptStudio({
       setExportStatusNote(
         err instanceof Error ? err.message : 'Unable to start browser MediaRecorder export.'
       );
+    }
+  };
+
+  const handleTranscodeToMp4 = async () => {
+    const blob = lastExportedBlobRef.current;
+    if (!blob || transcodingMp4) return;
+    setTranscodingMp4(true);
+    setExportStatusNote('Transcoding WebM to H.264 + AAC MP4 via host FFmpeg...');
+    try {
+      const videoBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const res = typeof reader.result === 'string' ? reader.result : '';
+          const idx = res.indexOf(',');
+          resolve(idx >= 0 ? res.slice(idx + 1) : res);
+        };
+        reader.onerror = () => reject(new Error('Failed to read rendered video blob.'));
+        reader.readAsDataURL(blob);
+      });
+
+      const srtText = buildSrtFromCartoonProject(project);
+      const mp4Res = await api.exportCartoonMp4({
+        videoBase64,
+        srtText,
+        filenameBase: `zenvora-cartoon-${project.aspectRatio.replace(':', 'x')}-${project.resolution}`,
+      });
+
+      const binary = atob(mp4Res.videoBase64);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        bytes[i] = binary.charCodeAt(i);
+      }
+      const mp4Blob = new Blob([bytes], { type: 'video/mp4' });
+      lastExportedBlobRef.current = mp4Blob;
+      const mp4Url = URL.createObjectURL(mp4Blob);
+      setExportedVideoUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return mp4Url;
+      });
+      setExportedMimeType('video/mp4');
+      setExportedExtension('mp4');
+      setExportedSizeKb(Math.max(1, Math.round(mp4Res.bytes / 1024)));
+      setExportStatusNote(
+        `Real MP4 ready via ${mp4Res.encoder} (${Math.max(1, Math.round(mp4Res.bytes / 1024))} KB).`
+      );
+    } catch (err) {
+      setExportStatusNote(
+        err instanceof Error ? err.message : 'FFmpeg MP4 transcoding failed; WebM remains downloadable.'
+      );
+    } finally {
+      setTranscodingMp4(false);
+    }
+  };
+
+  const handleAddFromLibrary = (entry: CartoonCharacterLibraryEntry) => {
+    const charSpec = instantiateCharacterFromLibrary(
+      entry,
+      language,
+      `char_${entry.libraryId}_${Date.now()}`
+    );
+    setProject((prev) => ({
+      ...prev,
+      characters: [...prev.characters, charSpec],
+      updatedAt: new Date().toISOString(),
+    }));
+    setSelectedCharacterId(charSpec.id);
+    setLibraryNotice(`Added "${charSpec.name}" from Character Library.`);
+    setTimeout(() => setLibraryNotice(null), 2200);
+  };
+
+  const handleSaveCharacterToLibrary = (char: CartoonCharacterSpec) => {
+    const updated = saveCustomCharacterToLibrary(char);
+    setLibraryEntries(updated);
+    setLibraryNotice(`Saved "${char.name}" to Reusable Character Library.`);
+    setTimeout(() => setLibraryNotice(null), 2400);
+  };
+
+  const handleSaveWanConfig = async (e: FormEvent) => {
+    e.preventDefault();
+    if (savingWanConfig) return;
+    const cleanedUrl = wanUrlInput.trim();
+    const cleanedToken = wanTokenInput.trim();
+    if (!cleanedUrl.startsWith('https://')) {
+      setWanFeedback('Please enter an https:// Kaggle tunnel URL (plain HTTP and internal URLs are blocked).');
+      return;
+    }
+    if (!cleanedToken && wanStatus?.keySource !== 'env') {
+      setWanFeedback('WAN_WORKER_TOKEN is required to authenticate with your Kaggle worker.');
+      return;
+    }
+    setSavingWanConfig(true);
+    setWanFeedback(null);
+    try {
+      const res = await api.saveWanWorkerConfig({
+        workerUrl: cleanedUrl,
+        token: cleanedToken || undefined,
+        modelPreference: wanModelPref,
+      });
+      setWanStatus(res.workerStatus);
+      setWanProbeInfo(null);
+      setWanTokenInput('');
+      setWanFeedback(
+        `Saved session worker host (${res.workerStatus.workerHost || 'configured'}). Click "Test Worker" to verify GPU & dependencies.`
+      );
+    } catch (err) {
+      setWanFeedback(err instanceof Error ? err.message : 'Failed to save Wan worker configuration.');
+    } finally {
+      setSavingWanConfig(false);
+    }
+  };
+
+  const handleProbeWanWorker = async () => {
+    if (probingWan) return;
+    setProbingWan(true);
+    setWanFeedback(null);
+    try {
+      const res = await api.probeWanWorker();
+      setWanStatus(res.workerStatus);
+      setWanProbeInfo(res);
+      setWanFeedback(res.message);
+    } catch (err) {
+      setWanProbeInfo({
+        ok: false,
+        connected: false,
+        ready: false,
+        message: err instanceof Error ? err.message : 'Unable to test Kaggle Wan worker.',
+      });
+      setWanFeedback(err instanceof Error ? err.message : 'Unable to test Kaggle Wan worker.');
+    } finally {
+      setProbingWan(false);
+    }
+  };
+
+  const handleClearWanConfig = async () => {
+    try {
+      const res = await api.clearWanWorkerConfig();
+      setWanStatus(res.workerStatus);
+      setWanProbeInfo(null);
+      setWanUrlInput('');
+      setWanTokenInput('');
+      setWanOutcome(null);
+      setWanProgressNote(null);
+      setWanFeedback('Cleared external Wan Kaggle worker session configuration. Track 1 local 3D PBR remains ready.');
+    } catch (err) {
+      setWanFeedback(err instanceof Error ? err.message : 'Failed to clear Wan configuration.');
+    }
+  };
+
+  const handleRenderViaWan = async () => {
+    if (renderingWan) return;
+    setRenderingWan(true);
+    setWanOutcome(null);
+    setWanFeedback(null);
+    setWanProgressNote(
+      `Capturing ${project.scenes.length} 3D keyframe(s) and sending authenticated scene requests to ${wanStatus?.workerHost || 'worker'}...`
+    );
+    try {
+      const sceneKeyframes: Record<number, string> = {};
+      if (renderer3dRef.current) {
+        project.scenes.forEach((sc, idx) => {
+          const png = renderer3dRef.current?.captureSceneKeyframePng(project, idx, 640, 360);
+          if (png) sceneKeyframes[sc.sceneNumber] = png;
+        });
+      }
+      const parsedSeed = wanSeedInput.trim() !== '' ? Number(wanSeedInput.trim()) : undefined;
+      const validSeed =
+        typeof parsedSeed === 'number' && Number.isFinite(parsedSeed) && parsedSeed >= 0
+          ? Math.trunc(parsedSeed)
+          : undefined;
+      const res = await api.renderWanScenes({
+        project,
+        sceneKeyframes,
+        negativePrompt: wanNegativePromptInput.trim() || undefined,
+        seed: validSeed,
+      });
+      setWanStatus(res.workerStatus);
+      setWanOutcome(res.wanOutcome);
+      setWanFeedback(res.wanOutcome.message);
+    } catch (err) {
+      setWanFeedback(err instanceof Error ? err.message : 'Wan AI clip rendering failed.');
+    } finally {
+      setRenderingWan(false);
+      setWanProgressNote(null);
     }
   };
 
@@ -1174,7 +1565,8 @@ export function VideoPromptStudio({
   };
 
   const handleDownloadStoryJson = () => {
-    const blob = new Blob([JSON.stringify(project, null, 2)], {
+    const { wanOutcome: _transientWan, ...cleanProject } = project;
+    const blob = new Blob([JSON.stringify(cleanProject, null, 2)], {
       type: 'application/json;charset=utf-8',
     });
     const url = URL.createObjectURL(blob);
@@ -1483,6 +1875,85 @@ export function VideoPromptStudio({
 
       {studioMode === 'cartoon' ? (
         <div className="space-y-6">
+          {/* ================================================================ */}
+          {/* TWO-TRACK ENGINE SELECTOR (BUILT-IN 3D PBR / 2D / KAGGLE WAN)    */}
+          {/* ================================================================ */}
+          <div className="flex flex-col gap-2 rounded-2xl border border-emerald-500/25 bg-[#040908] p-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() =>
+                  setProject((prev) => ({
+                    ...prev,
+                    renderEngine: '3d-pbr',
+                    style: '3d',
+                  }))
+                }
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeRenderEngine === '3d-pbr'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-slate-800 bg-[#070E0D] text-slate-300 hover:text-white'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                <span>{ui.engine3dLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() =>
+                  setProject((prev) => ({
+                    ...prev,
+                    renderEngine: '2d-cartoon',
+                    style: 'cartoon',
+                  }))
+                }
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeRenderEngine === '2d-cartoon'
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'border border-slate-800 bg-[#070E0D] text-slate-300 hover:text-white'
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>{ui.engine2dLabel}</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => {
+                  setProject((prev) => ({
+                    ...prev,
+                    renderEngine: 'wan-kaggle-bridge',
+                    style: '3d',
+                  }));
+                  setWanPanelOpen(true);
+                  setEditorTab('export');
+                }}
+                className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  activeRenderEngine === 'wan-kaggle-bridge'
+                    ? 'bg-cyan-500 text-slate-950'
+                    : 'border border-slate-800 bg-[#070E0D] text-slate-300 hover:text-white'
+                }`}
+              >
+                <Cpu className="h-3.5 w-3.5" />
+                <span>{ui.engineWanLabel}</span>
+              </button>
+            </div>
+
+            <div className="text-[11px] text-slate-400">
+              {activeRenderEngine === '2d-cartoon'
+                ? 'Track 1 · 2D Vector Canvas Engine ($0 Built-In)'
+                : activeRenderEngine === 'wan-kaggle-bridge'
+                ? 'Track 2 · Optional External Kaggle GPU (Fallback: Local 3D PBR)'
+                : diagnostics3d?.fallbackTo2d
+                ? `3D WebGL unavailable (${diagnostics3d.notice || '2D fallback active'})`
+                : `Track 1 · Built-In Three.js 3D PBR ($0 Local · ${diagnostics3d?.isSoftwareWebGL ? 'SwiftShader Safe Mode' : 'Hardware WebGL'})`}
+            </div>
+          </div>
+
           {/* ================================================================ */}
           {/* SECTION 1: STORY TO CARTOON GENERATOR PANEL                      */}
           {/* ================================================================ */}
@@ -1848,6 +2319,51 @@ export function VideoPromptStudio({
                     <Music className="h-4 w-4" />
                     <span>{ui.musicLabel}</span>
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setAudioMuted((m) => !m)}
+                    aria-pressed={audioMuted}
+                    aria-label="Mute All Audio"
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-medium transition-colors ${
+                      audioMuted
+                        ? 'border-rose-500/60 bg-rose-950/40 text-rose-200'
+                        : 'border-slate-800 bg-[#070D0C] text-slate-300'
+                    }`}
+                  >
+                    {audioMuted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    <span>{audioMuted ? 'Muted' : 'Audio On'}</span>
+                  </button>
+                </div>
+
+                {/* Voice & Music Mixer Sliders */}
+                <div className="grid grid-cols-1 gap-3 border-t border-slate-800/70 pt-3 sm:grid-cols-2">
+                  <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <span className="shrink-0">Voice Vol ({Math.round(voiceVolume * 100)}%)</span>
+                    <input
+                      type="range"
+                      aria-label="Voice Volume"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={voiceVolume}
+                      onChange={(e) => setVoiceVolume(Number(e.target.value))}
+                      className="h-1.5 w-full accent-emerald-500"
+                    />
+                  </label>
+                  <label className="flex items-center gap-2 text-[11px] text-slate-400">
+                    <span className="shrink-0">Music Vol ({Math.round(musicVolume * 100)}%)</span>
+                    <input
+                      type="range"
+                      aria-label="Music Volume"
+                      min={0}
+                      max={1}
+                      step={0.05}
+                      value={musicVolume}
+                      onChange={(e) => setMusicVolume(Number(e.target.value))}
+                      className="h-1.5 w-full accent-cyan-400"
+                    />
+                  </label>
                 </div>
               </div>
             </div>
@@ -2083,6 +2599,51 @@ export function VideoPromptStudio({
                       </select>
                     </div>
 
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">
+                        <span className="inline-flex items-center gap-1">
+                          <Clock className="h-3 w-3 text-amber-300" />
+                          <span>Time of Day</span>
+                        </span>
+                      </label>
+                      <select
+                        aria-label="Scene Time of Day"
+                        value={activeScene.timeOfDay ?? 'day'}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            timeOfDay: e.target.value as CartoonTimeOfDay,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {TIME_OF_DAY_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-slate-300">Scene Sound Effect (SFX)</label>
+                      <select
+                        aria-label="Scene Sound Effect"
+                        value={activeScene.soundEffect ?? 'none'}
+                        onChange={(e) =>
+                          updateScene(activeSceneIndex, {
+                            soundEffect: e.target.value as CartoonSoundEffect,
+                          })
+                        }
+                        className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-[#030706] px-3 text-xs text-white focus:border-emerald-500 focus:outline-none"
+                      >
+                        {SFX_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
                     <div className="space-y-1 sm:col-span-2">
                       <label className="text-[11px] font-medium text-slate-300">
                         Dialogue & Lip-Sync Subtitle (GU / HI / EN)
@@ -2099,6 +2660,52 @@ export function VideoPromptStudio({
                         }
                         className="w-full rounded-xl border border-slate-700 bg-[#030706] px-3 py-2 text-xs text-white focus:border-emerald-500 focus:outline-none"
                       />
+                    </div>
+
+                    {/* AI 3D Cartoon Scene Artwork (Pollinations.ai Free Generator with Three.js Fallback) */}
+                    <div className="space-y-2 sm:col-span-2 rounded-xl border border-emerald-500/35 bg-[#030706] p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
+                          <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>AI 3D Cartoon Scene Artwork ($0 Free Generator)</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const subjectTerms = project.characters.map((c) => `${c.species} ${c.name}`).join(' and ');
+                            const bgDesc = activeScene.background === 'darbar' ? 'royal Indian darbar palace throne room' : activeScene.background === 'courtroom' ? 'grand royal courtroom with judge and lawyers' : activeScene.background === 'river' ? 'flowing river with stones and green banks' : activeScene.background === 'mountain' ? 'snowy mountain valley with a cascading waterfall' : activeScene.background === 'forest' ? 'lush magical green forest with trees and fireflies' : 'traditional Indian village with dirt path and mud houses';
+                            const artPrompt = `High quality 3D animated cartoon movie still, ${subjectTerms}, ${bgDesc}, cinematic lighting, vibrant colors, Pixar Disney 3D render style, 4k`;
+                            const encodedPrompt = encodeURIComponent(artPrompt);
+                            const newUrl = `https://pollinations.ai/p/${encodedPrompt}?width=1280&height=720&seed=${Date.now() % 9999}&nologo=true`;
+                            updateScene(activeSceneIndex, { aiArtPrompt: artPrompt, aiImageUrl: newUrl });
+                          }}
+                          className="rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/35"
+                        >
+                          Regenerate Scene Art
+                        </button>
+                      </div>
+
+                      <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-[#020505] aspect-video flex items-center justify-center">
+                        {activeScene.aiImageUrl ? (
+                          <img
+                            src={activeScene.aiImageUrl}
+                            alt={activeScene.title}
+                            referrerPolicy="no-referrer"
+                            onError={(e) => {
+                              (e.currentTarget as HTMLElement).style.display = 'none';
+                            }}
+                            className="h-full w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center gap-2 p-4 text-center text-slate-400 text-xs">
+                            <Sparkles className="h-6 w-6 text-emerald-400 animate-pulse" />
+                            <span>Generating AI 3D cartoon art for Scene {activeSceneIndex + 1}...</span>
+                          </div>
+                        )}
+                      </div>
+                      <p className="text-[10px] text-slate-400 truncate">
+                        <strong className="text-slate-300">Prompt:</strong> {activeScene.aiArtPrompt || activeScene.title}
+                      </p>
                     </div>
                   </div>
 
@@ -2241,6 +2848,37 @@ export function VideoPromptStudio({
                     </button>
                   </div>
 
+                  {/* Reusable Character Library Quick-Add */}
+                  <div className="space-y-2 rounded-xl border border-slate-800/80 bg-[#030706] p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-cyan-300">
+                        Reusable 3D/2D Character Library ({libraryEntries.length})
+                      </span>
+                      {libraryNotice && (
+                        <span className="text-[11px] text-emerald-300">{libraryNotice}</span>
+                      )}
+                    </div>
+                    <div className="flex gap-1.5 overflow-x-auto pb-1">
+                      {libraryEntries.map((entry) => (
+                        <button
+                          key={entry.libraryId}
+                          type="button"
+                          onClick={() => handleAddFromLibrary(entry)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-800 bg-[#070E0D] px-2.5 py-1.5 text-[11px] font-medium text-slate-200 hover:border-cyan-500/50 hover:text-white"
+                        >
+                          <Plus className="h-3 w-3 text-cyan-400" />
+                          <span>
+                            {language === 'gu'
+                              ? entry.labelGu
+                              : language === 'hi'
+                              ? entry.labelHi
+                              : entry.labelEn}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
                   {/* Character Selector Strip */}
                   <div className="flex gap-2 overflow-x-auto pb-1">
                     {project.characters.map((ch) => (
@@ -2274,6 +2912,14 @@ export function VideoPromptStudio({
                       >
                         <Volume2 className="h-3.5 w-3.5" />
                         <span>{ui.testVoice}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSaveCharacterToLibrary(selectedCharacter)}
+                        className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-cyan-500/40 bg-cyan-500/10 px-2.5 text-[11px] font-medium text-cyan-200 hover:bg-cyan-500/20"
+                      >
+                        <Save className="h-3 w-3" />
+                        <span>Save to Library</span>
                       </button>
                       {project.characters.length > 1 && (
                         <button
@@ -2581,7 +3227,7 @@ export function VideoPromptStudio({
                       </p>
                     )}
 
-                    {/* Real Playable Exported Video Preview + Download Link */}
+                    {/* Real Playable Exported Video Preview + Download + FFmpeg H.264 MP4 Transcode */}
                     {exportedVideoUrl && (
                       <div className="space-y-3 rounded-2xl border border-emerald-500/40 bg-[#030706] p-3.5">
                         <video
@@ -2595,19 +3241,273 @@ export function VideoPromptStudio({
                           <span className="text-xs font-mono text-slate-300">
                             {exportedMimeType} · {exportedSizeKb} KB
                           </span>
-                          <a
-                            href={exportedVideoUrl}
-                            download={`zenvora-cartoon-${project.aspectRatio.replace(':', 'x')}-${project.resolution}.${exportedExtension}`}
-                            className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
-                          >
-                            <Download className="h-4 w-4" />
-                            <span>
-                              {ui.downloadVideoBtn} (.{exportedExtension})
-                            </span>
-                          </a>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {exportedExtension === 'webm' && (
+                              <button
+                                type="button"
+                                disabled={transcodingMp4}
+                                onClick={() => void handleTranscodeToMp4()}
+                                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-cyan-500/60 bg-cyan-500/15 px-3.5 py-2 text-xs font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                              >
+                                {transcodingMp4 ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <RefreshCw className="h-4 w-4" />
+                                )}
+                                <span>{transcodingMp4 ? ui.convertingMp4Btn : ui.convertMp4Btn}</span>
+                              </button>
+                            )}
+                            <a
+                              href={exportedVideoUrl}
+                              download={`zenvora-cartoon-${project.aspectRatio.replace(':', 'x')}-${project.resolution}.${exportedExtension}`}
+                              className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400"
+                            >
+                              <Download className="h-4 w-4" />
+                              <span>
+                                {ui.downloadVideoBtn} (.{exportedExtension})
+                              </span>
+                            </a>
+                          </div>
                         </div>
                       </div>
                     )}
+
+                    {/* Track 2: Optional External Free Kaggle Wan 2.2 / 2.1 GPU Worker */}
+                    <div
+                      data-testid="track2-wan-panel"
+                      className="rounded-2xl border border-cyan-500/30 bg-[#030909] p-3.5 space-y-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setWanPanelOpen((o) => !o)}
+                        className="flex w-full items-center justify-between gap-2 text-left"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <Cpu className="h-4 w-4 text-cyan-400 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-white">
+                              Track 2 (Optional External GPU): Wan 2.2 / Wan 2.1 Kaggle Bridge
+                            </p>
+                            <p className="text-[11px] text-slate-400 truncate">
+                              {wanStatus?.configured
+                                ? `Configured: ${wanStatus.workerHost || 'HTTPS Worker'} · ${
+                                    wanProbeInfo?.ready
+                                      ? `Ready (${wanProbeInfo.gpuName || 'CUDA GPU'})`
+                                      : wanProbeInfo?.connected
+                                      ? 'Reachable (Not Ready)'
+                                      : 'Unverified — Run Test Worker'
+                                  }`
+                                : 'Not connected · Track 1 Built-In 3D PBR Studio works 100% locally without a GPU'}
+                            </p>
+                          </div>
+                        </div>
+                        {wanPanelOpen ? (
+                          <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" />
+                        ) : (
+                          <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" />
+                        )}
+                      </button>
+
+                      {wanPanelOpen && (
+                        <div className="space-y-3 border-t border-slate-800 pt-3">
+                          {!wanStatus?.configured && (
+                            <div className="rounded-xl border border-slate-800 bg-[#050C0B] p-3 text-[11px] leading-relaxed text-slate-300 space-y-1.5">
+                              <p className="font-semibold text-cyan-300">
+                                Track 2 Setup (External Kaggle GPU — Separate from Track 1 Local 3D):
+                              </p>
+                              <p>
+                                1. Open a free Kaggle Notebook (when <strong>GPU T4 x2</strong> / <strong>P100</strong> quota is available), enable Internet, and follow <code className="text-cyan-300">workers/README.md</code> to run <code className="text-cyan-300">workers/kaggle_wan22_worker.py</code>.
+                              </p>
+                              <p>
+                                2. Set <code className="text-cyan-300">WAN_WORKER_TOKEN</code> in Kaggle Secrets, expose port 7860 over <strong>https://</strong> via Cloudflare Tunnel or ngrok, and treat the temporary tunnel URL + token as secrets.
+                              </p>
+                            </div>
+                          )}
+
+                          <form onSubmit={(e) => void handleSaveWanConfig(e)} className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                            <input
+                              type="url"
+                              aria-label="Kaggle Wan Worker HTTPS URL"
+                              value={wanUrlInput}
+                              onChange={(e) => setWanUrlInput(e.target.value)}
+                              placeholder="https://your-kaggle-tunnel.trycloudflare.com"
+                              className="min-h-[38px] rounded-lg border border-slate-700 bg-[#050B0A] px-2.5 text-xs text-white sm:col-span-2"
+                            />
+                            <select
+                              aria-label="Wan Model Preference"
+                              value={wanModelPref}
+                              onChange={(e) =>
+                                setWanModelPref(e.target.value as 'wan2.2-ti2v-5b' | 'wan2.1-t2v-1.3b')
+                              }
+                              className="min-h-[38px] rounded-lg border border-slate-700 bg-[#050B0A] px-2.5 text-xs text-white"
+                            >
+                              <option value="wan2.2-ti2v-5b">Wan 2.2 TI2V-5B (I2V Keyframes)</option>
+                              <option value="wan2.1-t2v-1.3b">Wan 2.1 T2V-1.3B (7.5GB+ VRAM)</option>
+                            </select>
+                            <input
+                              type="password"
+                              aria-label="WAN_WORKER_TOKEN Bearer Secret"
+                              value={wanTokenInput}
+                              onChange={(e) => setWanTokenInput(e.target.value)}
+                              placeholder="Required: WAN_WORKER_TOKEN"
+                              autoComplete="off"
+                              className="min-h-[38px] rounded-lg border border-slate-700 bg-[#050B0A] px-2.5 text-xs text-white sm:col-span-2"
+                            />
+                            <div className="flex flex-wrap gap-1.5">
+                              <button
+                                type="submit"
+                                disabled={savingWanConfig || !wanUrlInput.trim()}
+                                className="flex-1 min-h-[38px] rounded-lg bg-cyan-600 px-3 text-xs font-semibold text-white disabled:opacity-50"
+                              >
+                                {savingWanConfig ? 'Saving...' : 'Save URL'}
+                              </button>
+                              {wanStatus?.configured && (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleClearWanConfig()}
+                                  className="min-h-[38px] rounded-lg border border-slate-700 bg-[#050B0A] px-2.5 text-xs text-slate-300"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                            </div>
+
+                            <input
+                              type="text"
+                              aria-label="Wan Negative Prompt"
+                              value={wanNegativePromptInput}
+                              onChange={(e) => setWanNegativePromptInput(e.target.value)}
+                              placeholder="Negative prompt (optional)"
+                              className="min-h-[36px] rounded-lg border border-slate-800 bg-[#050B0A] px-2.5 text-[11px] text-slate-200 sm:col-span-2"
+                            />
+                            <input
+                              type="number"
+                              min={0}
+                              max={2147483647}
+                              aria-label="Wan Render Seed"
+                              value={wanSeedInput}
+                              onChange={(e) => setWanSeedInput(e.target.value)}
+                              placeholder="Seed (optional)"
+                              className="min-h-[36px] rounded-lg border border-slate-800 bg-[#050B0A] px-2.5 text-[11px] text-slate-200"
+                            />
+                          </form>
+
+                          <div className="flex flex-wrap gap-2">
+                            <button
+                              type="button"
+                              disabled={probingWan || !wanStatus?.configured}
+                              onClick={() => void handleProbeWanWorker()}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-slate-700 bg-[#050B0A] px-3 text-xs font-medium text-slate-200 disabled:opacity-50"
+                            >
+                              {probingWan ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-cyan-400" />
+                              ) : (
+                                <Server className="h-3.5 w-3.5 text-cyan-400" />
+                              )}
+                              <span>{probingWan ? 'Testing Worker...' : 'Test Worker'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              disabled={renderingWan || !wanStatus?.configured}
+                              onClick={() => void handleRenderViaWan()}
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-cyan-500/50 bg-cyan-500/15 px-3 text-xs font-semibold text-cyan-200 disabled:opacity-50"
+                            >
+                              {renderingWan ? (
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              ) : (
+                                <Sparkles className="h-3.5 w-3.5" />
+                              )}
+                              <span>{renderingWan ? 'Rendering AI Clips...' : 'Render AI Clips'}</span>
+                            </button>
+                          </div>
+
+                          {wanProgressNote && (
+                            <p className="text-[11px] text-amber-300">{wanProgressNote}</p>
+                          )}
+
+                          {wanProbeInfo && (
+                            <div
+                              data-testid="wan-health-result"
+                              className={`rounded-xl border px-3 py-2 text-[11px] space-y-1 ${
+                                wanProbeInfo.ready
+                                  ? 'border-emerald-500/40 bg-emerald-950/20 text-emerald-200'
+                                  : 'border-amber-500/40 bg-amber-950/20 text-amber-200'
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                                <span>
+                                  {wanProbeInfo.ready
+                                    ? 'Worker Ready for Wan Inference'
+                                    : wanProbeInfo.connected
+                                    ? 'Worker Reachable — Not Ready'
+                                    : 'Worker Connection Failed'}
+                                </span>
+                                {wanProbeInfo.gpuName && (
+                                  <span className="font-mono text-[10px]">
+                                    {wanProbeInfo.gpuName}
+                                    {typeof wanProbeInfo.vramTotalGb === 'number' && wanProbeInfo.vramTotalGb > 0
+                                      ? ` (${wanProbeInfo.vramTotalGb} GB VRAM)`
+                                      : ''}
+                                  </span>
+                                )}
+                              </div>
+                              {wanProbeInfo.supportedModels && wanProbeInfo.supportedModels.length > 0 && (
+                                <p className="text-[10px] text-slate-300">
+                                  Supported models: {wanProbeInfo.supportedModels.join(', ')}
+                                </p>
+                              )}
+                              {wanProbeInfo.missingDependencies && wanProbeInfo.missingDependencies.length > 0 && (
+                                <p className="text-[10px] text-rose-300">
+                                  Missing packages: {wanProbeInfo.missingDependencies.join(', ')}
+                                </p>
+                              )}
+                            </div>
+                          )}
+
+                          {wanFeedback && (
+                            <p role="status" className="text-[11px] text-cyan-200">
+                              {wanFeedback}
+                            </p>
+                          )}
+
+                          {wanOutcome && wanOutcome.sceneResults.length > 0 && (
+                            <div className="space-y-1 rounded-xl border border-slate-800 bg-[#050B0A] p-2.5 text-[11px]">
+                              {wanOutcome.sceneResults.map((sr) => (
+                                <div key={sr.sceneNumber} className="flex items-center justify-between gap-2">
+                                  <span className="font-mono text-slate-300">Scene {sr.sceneNumber}</span>
+                                  <span className={sr.ok ? 'text-emerald-300' : 'text-rose-300'}>
+                                    {sr.ok
+                                      ? `MP4 Ready (${Math.max(1, Math.round((sr.bytes || 0) / 1024))} KB · ${Math.round((sr.latencyMs || 0) / 100) / 10}s)`
+                                      : sr.error || 'Failed'}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+
+                          {wanOutcome?.stitchedVideoUrl && (
+                            <div className="space-y-2 rounded-xl border border-cyan-500/40 bg-black/60 p-2.5">
+                              <video
+                                data-testid="wan-rendered-video"
+                                controls
+                                playsInline
+                                src={wanOutcome.stitchedVideoUrl}
+                                className="max-h-[240px] w-full rounded-lg bg-black object-contain"
+                              />
+                              <a
+                                href={wanOutcome.stitchedVideoUrl}
+                                download="zenvora-wan-cartoon.mp4"
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-cyan-500 px-3 text-xs font-bold text-slate-950"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                <span>Download Kaggle Wan MP4</span>
+                              </a>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               )}

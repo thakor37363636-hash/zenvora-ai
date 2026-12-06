@@ -1094,13 +1094,22 @@ export type CartoonExpression =
 export type CartoonAction =
   | 'walk'
   | 'run'
+  | 'sit'
   | 'jump'
   | 'dance'
   | 'wave'
   | 'talk'
   | 'idle';
 
-export type CartoonSpecies = 'human' | 'robot' | 'elephant' | 'lion' | 'bird' | 'dog';
+export type CartoonSpecies =
+  | 'human'
+  | 'robot'
+  | 'elephant'
+  | 'lion'
+  | 'bird'
+  | 'dog'
+  | 'monkey'
+  | 'deer';
 
 export type CartoonBodyBuild = 'slim' | 'standard' | 'broad' | 'compact';
 
@@ -1125,17 +1134,20 @@ export type CartoonAccessory =
 export type CartoonBackgroundType =
   | 'village'
   | 'forest'
+  | 'river'
+  | 'mountain'
   | 'courtroom'
   | 'darbar'
   | 'city'
   | 'school'
-  | 'river'
   | 'night'
   | 'space';
 
 export type CartoonTimeOfDay = 'dawn' | 'day' | 'golden-hour' | 'night';
 
 export type CartoonRenderEngine = '3d-pbr' | '2d-cartoon' | 'wan-kaggle-bridge';
+
+export type CartoonSoundEffect = 'none' | 'chime' | 'footsteps' | 'fanfare' | 'gavel' | 'thunder';
 
 export type CartoonCameraMotion =
   | 'zoom-in'
@@ -1159,6 +1171,7 @@ export type GeminiVoiceName = 'Puck' | 'Charon' | 'Kore' | 'Fenrir' | 'Zephyr';
 
 export interface CartoonCharacterSpec {
   id: string;
+  libraryId?: string;
   name: string;
   role: string;
   species: CartoonSpecies;
@@ -1175,6 +1188,16 @@ export interface CartoonCharacterSpec {
   voicePitch: number;
   voiceRate: number;
   geminiVoiceName: GeminiVoiceName;
+}
+
+export interface CartoonCharacterLibraryEntry {
+  libraryId: string;
+  category: 'royal' | 'everyday' | 'school' | 'civic' | 'animal' | 'scifi' | 'custom';
+  tags: string[];
+  labelGu: string;
+  labelHi: string;
+  labelEn: string;
+  spec: Omit<CartoonCharacterSpec, 'id'>;
 }
 
 export interface CartoonSceneActorState {
@@ -1197,14 +1220,26 @@ export interface CartoonSceneSpec {
   camera: CartoonCameraMotion;
   transition: CartoonTransitionType;
   weather: CartoonWeatherType;
+  soundEffect?: CartoonSoundEffect;
   speakerCharacterId: string;
   dialogue: string;
   caption: string;
   actors: CartoonSceneActorState[];
+  aiImageUrl?: string;
+  aiArtPrompt?: string;
   aiClipUrl?: string;
   aiClipModel?: string;
   aiClipStatus?: 'idle' | 'rendering' | 'ready' | 'error';
   aiClipError?: string;
+}
+
+export interface CartoonExportMp4Result {
+  ok: boolean;
+  mimeType: 'video/mp4';
+  filename: string;
+  videoBase64: string;
+  bytes: number;
+  encoder: string;
 }
 
 export interface WanWorkerConfigStatus {
@@ -1216,12 +1251,33 @@ export interface WanWorkerConfigStatus {
   keySource: 'session' | 'env' | 'none';
 }
 
+export interface WanWorkerProbeResult {
+  ok: boolean;
+  connected: boolean;
+  ready?: boolean;
+  gpuAvailable?: boolean;
+  workerHost?: string;
+  gpuName?: string;
+  vramTotalGb?: number;
+  vramFreeGb?: number;
+  dependenciesReady?: boolean;
+  missingDependencies?: string[];
+  supportedModels?: string[];
+  modelLoaded?: string;
+  reason?: string;
+  statusCode?: number;
+  message: string;
+}
+
 export interface WanSceneRenderResult {
   sceneNumber: number;
   ok: boolean;
   modelUsed?: string;
   videoUrl?: string;
   durationSec?: number;
+  resolution?: string;
+  seed?: number;
+  bytes?: number;
   latencyMs?: number;
   error?: string;
 }
@@ -1232,6 +1288,9 @@ export interface WanBatchRenderOutcome {
   workerHost?: string;
   modelUsed?: string;
   stitchedVideoUrl?: string;
+  readyClipCount?: number;
+  failedClipCount?: number;
+  durationMs?: number;
   sceneResults: WanSceneRenderResult[];
   message: string;
   fallbackNotice: string;

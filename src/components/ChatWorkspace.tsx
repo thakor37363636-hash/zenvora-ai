@@ -4,6 +4,7 @@ import {
   BookOpen,
   Check,
   CheckCircle2,
+  Clapperboard,
   Cloud,
   Database,
   Download,
@@ -94,6 +95,7 @@ interface ChatWorkspaceProps {
   onConsumeInitialVoiceOpen?: () => void;
   initialDraftPrompt?: string | null;
   onConsumeInitialDraftPrompt?: () => void;
+  onOpenCartoonFromPrompt?: (storyPrompt: string, language: LanguageCode) => void;
 }
 
 export function ChatWorkspace({
@@ -138,6 +140,7 @@ export function ChatWorkspace({
   onConsumeInitialVoiceOpen,
   initialDraftPrompt = null,
   onConsumeInitialDraftPrompt,
+  onOpenCartoonFromPrompt,
 }: ChatWorkspaceProps) {
   const [input, setInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -1417,6 +1420,28 @@ export function ChatWorkspace({
                               </>
                             )}
                           </button>
+
+                          {!isUser && onOpenCartoonFromPrompt && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenCartoonFromPrompt(
+                                  msg.content.slice(0, 600),
+                                  msg.language
+                                )
+                              }
+                              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-emerald-500/35 bg-emerald-950/40 px-2.5 py-1 text-[11px] font-medium text-emerald-200 hover:border-emerald-400/60 hover:text-white transition-colors"
+                            >
+                              <Clapperboard className="h-3.5 w-3.5 text-emerald-400" />
+                              <span>
+                                {msg.language === 'gu'
+                                  ? '3D કાર્ટૂન બનાવો'
+                                  : msg.language === 'hi'
+                                  ? '3D कार्टून बनाएँ'
+                                  : 'Make 3D Cartoon'}
+                              </span>
+                            </button>
+                          )}
                         </div>
                       </div>
 

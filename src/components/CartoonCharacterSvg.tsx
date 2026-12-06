@@ -66,6 +66,35 @@ export function CartoonCharacterSvg({
           <ellipse cx="84" cy="40" rx="11" ry="15" fill="#94a3b8" stroke="#14111f" strokeWidth="2" />
         </>
       )}
+      {species === 'dog' && (
+        <>
+          <ellipse cx="38" cy="42" rx="7" ry="13" fill={character.hairColor} stroke="#14111f" strokeWidth="2" />
+          <ellipse cx="82" cy="42" rx="7" ry="13" fill={character.hairColor} stroke="#14111f" strokeWidth="2" />
+        </>
+      )}
+      {species === 'bird' && (
+        <>
+          <ellipse cx="34" cy="73" rx="10" ry="17" transform="rotate(18 34 73)" fill={character.accentColor} stroke="#14111f" strokeWidth="2" />
+          <ellipse cx="86" cy="73" rx="10" ry="17" transform="rotate(-18 86 73)" fill={character.accentColor} stroke="#14111f" strokeWidth="2" />
+        </>
+      )}
+      {species === 'monkey' && (
+        <>
+          <circle cx="36" cy="37" r="9" fill={character.shirtColor} stroke="#14111f" strokeWidth="2" />
+          <circle cx="84" cy="37" r="9" fill={character.shirtColor} stroke="#14111f" strokeWidth="2" />
+          <circle cx="36" cy="37" r="4.5" fill={character.accentColor} />
+          <circle cx="84" cy="37" r="4.5" fill={character.accentColor} />
+          <path d="M80 86 Q104 82 96 58" stroke={character.shirtColor} strokeWidth="5" strokeLinecap="round" fill="none" />
+        </>
+      )}
+      {species === 'deer' && (
+        <>
+          <path d="M48 20 L40 6 M44 13 L35 12" stroke="#fef3c7" strokeWidth="3.2" strokeLinecap="round" />
+          <path d="M72 20 L80 6 M76 13 L85 12" stroke="#fef3c7" strokeWidth="3.2" strokeLinecap="round" />
+          <ellipse cx="39" cy="27" rx="8" ry="4" transform="rotate(-24 39 27)" fill={character.shirtColor} stroke="#14111f" strokeWidth="1.8" />
+          <ellipse cx="81" cy="27" rx="8" ry="4" transform="rotate(24 81 27)" fill={character.shirtColor} stroke="#14111f" strokeWidth="1.8" />
+        </>
+      )}
 
       {/* Head */}
       {species === 'robot' ? (
@@ -132,9 +161,21 @@ export function CartoonCharacterSvg({
         </>
       )}
 
-      {/* Elephant Trunk */}
+      {/* Elephant Trunk / Bird Beak / Dog Nose */}
       {species === 'elephant' && (
         <path d="M62 40 Q76 44 71 57" stroke="#94a3b8" strokeWidth="6" strokeLinecap="round" fill="none" />
+      )}
+      {species === 'bird' && (
+        <polygon points="60,39 74,43 60,47" fill="#f59e0b" stroke="#14111f" strokeWidth="1.6" />
+      )}
+      {species === 'dog' && (
+        <ellipse cx="60" cy="42" rx="4.5" ry="3.2" fill="#14111f" />
+      )}
+      {(species === 'monkey' || species === 'deer') && (
+        <>
+          <ellipse cx="60" cy="44" rx="11" ry="7" fill={character.accentColor} />
+          <ellipse cx="60" cy="41" rx="4" ry="2.6" fill="#14111f" />
+        </>
       )}
 
       {/* Smile */}

@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowRight,
+  Box,
   Check,
   CheckCircle2,
   Clapperboard,
@@ -35,6 +36,7 @@ import {
 import { copyTextToClipboard } from '../lib/clipboard.ts';
 import type {
   AppBuilderProject,
+  CartoonStoryProject,
   LanguageCode,
   VideoPromptPackage,
 } from '../shared/types.ts';
@@ -358,6 +360,7 @@ export function AutoFlowExportToolbar({
 interface AutoFlowQuickRunnerProps {
   language: LanguageCode;
   onOpenVideoInStudio: (pkg: VideoPromptPackage) => void;
+  onOpenCartoonInStudio?: (project: CartoonStoryProject) => void;
   onOpenProjectInBuilder: (project: AppBuilderProject) => void;
 }
 
@@ -366,6 +369,7 @@ type PipelineStageIndex = 0 | 1 | 2 | 3 | 4;
 export function AutoFlowQuickRunner({
   language,
   onOpenVideoInStudio,
+  onOpenCartoonInStudio,
   onOpenProjectInBuilder,
 }: AutoFlowQuickRunnerProps) {
   const [autoModeEnabled, setAutoModeEnabled] = useState(true);
@@ -377,6 +381,7 @@ export function AutoFlowQuickRunner({
   const [repairedCount, setRepairedCount] = useState(0);
 
   const [videoResult, setVideoResult] = useState<VideoPromptPackage | null>(null);
+  const [cartoonResult, setCartoonResult] = useState<CartoonStoryProject | null>(null);
   const [projectResult, setProjectResult] = useState<AppBuilderProject | null>(null);
   const [bundle, setBundle] = useState<AutoFlowBundle | null>(null);
 
@@ -442,6 +447,7 @@ export function AutoFlowQuickRunner({
     setError(null);
     setRepairedCount(0);
     setVideoResult(null);
+    setCartoonResult(null);
     setProjectResult(null);
     setBundle(null);
     setStageIndex(1);
@@ -449,17 +455,31 @@ export function AutoFlowQuickRunner({
     try {
       if (resolvedTarget === 'video') {
         setStageIndex(2);
-        const res = await api.generateVideoPrompts({
-          topic: cleanPrompt,
-          language: effectiveLang,
-          style: 'realistic',
-          aspectRatio: '9:16',
-          durationPerClip: 5,
-          clipCount: 4,
-          targetPlatform: 'all',
-          preferLlm: false,
-          useModal: false,
-        });
+        const [res, cartoonRes] = await Promise.all([
+          api.generateVideoPrompts({
+            topic: cleanPrompt,
+            language: effectiveLang,
+            style: 'realistic',
+            aspectRatio: '9:16',
+            durationPerClip: 5,
+            clipCount: 4,
+            targetPlatform: 'all',
+            preferLlm: false,
+            useModal: false,
+          }),
+          api
+            .generateCartoonStory({
+              storyPrompt: cleanPrompt,
+              language: effectiveLang,
+              style: '3d',
+              renderEngine: '3d-pbr',
+              aspectRatio: '16:9',
+              resolution: '720p',
+              preferLlm: true,
+              save: true,
+            })
+            .catch(() => null),
+        ]);
 
         setStageIndex(3);
         const pkg = res.promptPackage;
@@ -467,6 +487,9 @@ export function AutoFlowQuickRunner({
 
         setStageIndex(4);
         setVideoResult(pkg);
+        if (cartoonRes?.project) {
+          setCartoonResult(cartoonRes.project);
+        }
         setBundle(builtBundle);
       } else {
         setStageIndex(2);
@@ -731,21 +754,40 @@ export function AutoFlowQuickRunner({
                   </p>
                   <h3 className="text-base font-bold text-white">{videoResult.topic}</h3>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => onOpenVideoInStudio(videoResult)}
-                  className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Clapperboard className="h-4 w-4" />
-                  <span>
-                    {isGu
-                      ? 'વિડિયો સ્ટુડિયોમાં ચલાવો અને ડાઉનલોડ કરો'
-                      : isHi
-                      ? 'वीडियो स्टूडियो में चलाएं और डाउनलोड करें'
-                      : 'Open & Download Video in Studio'}
-                  </span>
-                  <ArrowRight className="h-4 w-4" />
-                </button>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {cartoonResult && onOpenCartoonInStudio && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenCartoonInStudio(cartoonResult)}
+                      className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-emerald-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-emerald-400 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <Box className="h-4 w-4" />
+                      <span>
+                        {isGu
+                          ? '3D કાર્ટૂન મૂવી સ્ટુડિયોમાં ખોલો'
+                          : isHi
+                          ? '3D कार्टून मूवी स्टूडियो में खोलें'
+                          : 'Open in 3D Cartoon Studio'}
+                      </span>
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onOpenVideoInStudio(videoResult)}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-cyan-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-400 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Clapperboard className="h-4 w-4" />
+                    <span>
+                      {isGu
+                        ? 'વિડિયો સ્ટુડિયોમાં ચલાવો અને ડાઉનલોડ કરો'
+                        : isHi
+                        ? 'वीडियो स्टूडियो में चलाएं और डाउनलोड करें'
+                        : 'Open & Download Video in Studio'}
+                    </span>
+                    <ArrowRight className="h-4 w-4" />
+                  </button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

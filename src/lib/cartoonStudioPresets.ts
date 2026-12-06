@@ -27,13 +27,13 @@ export const CARTOON_STORY_PRESETS: CartoonStoryPreset[] = [
   },
   {
     id: 'akbar-birbal',
-    labelGu: '👑 રાજા અને બિરબલ',
+    labelGu: '👑 રાજા અને બીરબલ',
     labelHi: '👑 राजा और बीरबल',
     labelEn: '👑 King & Birbal',
     language: 'gu',
     aspectRatio: '16:9',
     storyPrompt:
-      'મહારાજાના દરબારમાં એક અનોખી પરીક્ષા આવે છે. ચતુર બિરબલ હસતાં હસતાં આગળ ચાલીને સમસ્યાનો ઉકેલ લાવે છે અને આખો દરબાર નાચી ઉઠે છે.',
+      'એક રાજા અને બીરબલની વાર્તા બનાવો જેમાં રાજા બીરબલને મુશ્કેલ પ્રશ્ન પૂછે છે. ચતુર બીરબલ હસતાં હસતાં દરબારમાં સાચો જવાબ આપે છે અને સૌ ખુશીથી નાચી ઉઠે છે.',
   },
   {
     id: 'elephant-robot',
@@ -62,12 +62,13 @@ export const DEFAULT_CARTOON_PROJECT: CartoonStoryProject = {
   title: 'જજ સાહેબ અને રાજુની રમૂજી અદાલત',
   storyPrompt: CARTOON_STORY_PRESETS[0].storyPrompt,
   language: 'gu',
-  style: 'cartoon',
+  style: '3d',
+  renderEngine: '3d-pbr',
   aspectRatio: '9:16',
   resolution: '720p',
   bgMusicStyle: 'cheerful',
   engineUsed: 'local-fallback',
-  modelUsed: 'zenvora-local-cartoon-director-v2',
+  modelUsed: 'zenvora-local-3d-cartoon-director-v3',
   fallbackUsed: false,
   createdAt: new Date().toISOString(),
   updatedAt: new Date().toISOString(),
@@ -242,18 +243,23 @@ export interface CartoonStudioUiStrings {
   downloadSrtBtn: string;
   downloadProjectBtn: string;
   formatLabel: string;
+  engine3dLabel: string;
+  engine2dLabel: string;
+  engineWanLabel: string;
+  convertMp4Btn: string;
+  convertingMp4Btn: string;
 }
 
 const GU_STRINGS: CartoonStudioUiStrings = {
-  badge: 'ZENVORA 2D CARTOON STUDIO',
-  studioTitle: 'AI કાર્ટૂન વિડિયો સ્ટુડિયો',
+  badge: 'ZENVORA 3D & 2D CARTOON STUDIO',
+  studioTitle: 'AI 3D કાર્ટૂન મૂવી સ્ટુડિયો',
   studioSubtitle:
-    'ગુજરાતી, હિન્દી કે અંગ્રેજી વાર્તા લખો — AI આપોઆપ સુસંગત પાત્રો, એનિમેટેડ દ્રશ્યો, સંવાદો, અવાજ અને રિયલ એક્સપોર્ટ તૈયાર કરશે.',
+    'ગુજરાતી, હિન્દી કે અંગ્રેજી વાર્તા લખો — બિલ્ટ-ઇન ફ્રી 3D PBR એન્જિન આપોઆપ પાત્રો, એનિમેશન, લાઇટિંગ, અવાજ અને MP4 એક્સપોર્ટ તૈયાર કરશે.',
   modeCartoon: 'કાર્ટૂન સ્ટુડિયો',
   modePrompts: 'AI પ્રોમ્પ્ટ & ઓટોમેશન',
   storyLabel: 'તમારી વાર્તા અથવા દ્રશ્યનો વિચાર લખો (ગુજરાતી / હિન્દી / English)',
   storyPlaceholder:
-    'ઉદાહરણ: ગામની અદાલતમાં રાજુ અને જજ સાહેબ વચ્ચે રમૂજી સંવાદ થાય છે, પછી જંગલમાં બધા મિત્રો નાચે છે...',
+    'ઉદાહરણ: એક રાજા અને બીરબલની વાર્તા બનાવો જેમાં રાજા બીરબલને મુશ્કેલ પ્રશ્ન પૂછે છે...',
   presetsLabel: 'રેડી વાર્તાઓ',
   aspectRatioLabel: 'વિડિયો સાઇઝ',
   resolutionLabel: 'ક્વોલિટી',
@@ -261,7 +267,7 @@ const GU_STRINGS: CartoonStudioUiStrings = {
   aiToggleAi: 'Gemini AI સ્ટોરી + ફ્રી ફોલબેક',
   aiToggleLocal: 'ફ્રી લોકલ મોડ ($0)',
   generateCartoonBtn: 'કાર્ટૂન બનાવો',
-  generatingBtn: 'દ્રશ્યો બની રહ્યા છે...',
+  generatingBtn: '3D દ્રશ્યો બની રહ્યા છે...',
   saveProjectBtn: 'પ્રોજેક્ટ સાચવો',
   savedProjectsLabel: 'સાચવેલા પ્રોજેક્ટ્સ',
   tabScenes: 'દ્રશ્યો (Scenes)',
@@ -283,18 +289,23 @@ const GU_STRINGS: CartoonStudioUiStrings = {
   downloadSrtBtn: 'SRT સબટાઈટલ ડાઉનલોડ',
   downloadProjectBtn: 'સ્ટોરી JSON ડાઉનલોડ',
   formatLabel: 'એક્સપોર્ટ ફોર્મેટ',
+  engine3dLabel: '3D PBR સ્ટુડિયો (ફ્રી બિલ્ટ-ઇન)',
+  engine2dLabel: '2D કાર્ટૂન સ્ટુડિયો',
+  engineWanLabel: 'Wan 2.2 / 2.1 AI (Kaggle ફ્રી GPU)',
+  convertMp4Btn: 'રિયલ MP4 (H.264) બનાવો',
+  convertingMp4Btn: 'FFmpeg MP4 બની રહ્યો છે...',
 };
 
 const HI_STRINGS: CartoonStudioUiStrings = {
-  badge: 'ZENVORA 2D CARTOON STUDIO',
-  studioTitle: 'AI कार्टून वीडियो स्टूडियो',
+  badge: 'ZENVORA 3D & 2D CARTOON STUDIO',
+  studioTitle: 'AI 3D कार्टून मूवी स्टूडियो',
   studioSubtitle:
-    'गुजराती, हिंदी या अंग्रेज़ी में कहानी लिखें — AI अपने आप सुसंगत पात्र, एनिमेटेड दृश्य, संवाद, आवाज़ और असली वीडियो एक्सपोर्ट तैयार करेगा।',
+    'गुजराती, हिंदी या अंग्रेज़ी में कहानी लिखें — बिल्ट-इन फ्री 3D PBR इंजन अपने आप पात्र, एनिमेशन, लाइटिंग, आवाज़ और MP4 एक्सपोर्ट तैयार करेगा।',
   modeCartoon: 'कार्टून स्टूडियो',
   modePrompts: 'AI प्रॉम्प्ट & ऑटोमेशन',
   storyLabel: 'अपनी कहानी या दृश्य लिखें (ગુજરાતી / हिन्दी / English)',
   storyPlaceholder:
-    'उदाहरण: अदालत में जज साहब और राजू के बीच मज़ेदार बहस होती है, फिर जंगल में सब दोस्त नाचते हैं...',
+    'उदाहरण: एक राजा और बीरबल की कहानी बनाएँ जिसमें राजा दरबार में मुश्किल सवाल पूछता है...',
   presetsLabel: 'सैंपल कहानियाँ',
   aspectRatioLabel: 'वीडियो अनुपात',
   resolutionLabel: 'रिज़ॉल्यूशन',
@@ -302,7 +313,7 @@ const HI_STRINGS: CartoonStudioUiStrings = {
   aiToggleAi: 'Gemini AI स्टोरी + फ्री फॉलबैक',
   aiToggleLocal: 'फ्री लोकल मोड ($0)',
   generateCartoonBtn: 'कार्टून बनाएँ',
-  generatingBtn: 'दृश्य तैयार हो रहे हैं...',
+  generatingBtn: '3D दृश्य तैयार हो रहे हैं...',
   saveProjectBtn: 'प्रोजेक्ट सेव करें',
   savedProjectsLabel: 'सेव किए गए प्रोजेक्ट्स',
   tabScenes: 'दृश्य (Scenes)',
@@ -324,18 +335,23 @@ const HI_STRINGS: CartoonStudioUiStrings = {
   downloadSrtBtn: 'SRT सबटाइटल डाउनलोड',
   downloadProjectBtn: 'स्टोरी JSON डाउनलोड',
   formatLabel: 'एक्सपोर्ट फॉर्मेट',
+  engine3dLabel: '3D PBR स्टूडियो (फ्री बिल्ट-इन)',
+  engine2dLabel: '2D कार्टून स्टूडियो',
+  engineWanLabel: 'Wan 2.2 / 2.1 AI (Kaggle फ्री GPU)',
+  convertMp4Btn: 'असली MP4 (H.264) बनाएँ',
+  convertingMp4Btn: 'FFmpeg MP4 बन रहा है...',
 };
 
 const EN_STRINGS: CartoonStudioUiStrings = {
-  badge: 'ZENVORA 2D CARTOON STUDIO',
-  studioTitle: 'AI Cartoon Video Studio',
+  badge: 'ZENVORA 3D & 2D CARTOON STUDIO',
+  studioTitle: 'AI 3D Cartoon Movie Studio',
   studioSubtitle:
-    'Write any story in Gujarati, Hindi, or English — AI builds reusable cartoon characters, multi-scene animation, lip-synced voices, timeline editing, and real playable video export.',
+    'Write any story in Gujarati, Hindi, or English — the built-in free Three.js 3D PBR engine builds consistent characters, keyframed animation, voices, and MP4 export.',
   modeCartoon: 'Cartoon Studio',
   modePrompts: 'AI Prompts & Automation',
   storyLabel: 'Enter Story or Cartoon Idea (Gujarati / Hindi / English)',
   storyPlaceholder:
-    'Example: Raju and Judge argue humorously in the village courtroom, then all friends celebrate and dance in the forest...',
+    'Example: Create a story about King and Birbal where the King asks a tricky question in the royal court...',
   presetsLabel: 'Story Presets',
   aspectRatioLabel: 'Aspect Ratio',
   resolutionLabel: 'Resolution',
@@ -343,7 +359,7 @@ const EN_STRINGS: CartoonStudioUiStrings = {
   aiToggleAi: 'Gemini AI Story + Free Fallback',
   aiToggleLocal: 'Free Local Mode ($0)',
   generateCartoonBtn: 'Generate Cartoon',
-  generatingBtn: 'Generating Scenes...',
+  generatingBtn: 'Generating 3D Scenes...',
   saveProjectBtn: 'Save Project',
   savedProjectsLabel: 'Saved Projects',
   tabScenes: 'Scenes',
@@ -365,6 +381,11 @@ const EN_STRINGS: CartoonStudioUiStrings = {
   downloadSrtBtn: 'Download SRT Subtitles',
   downloadProjectBtn: 'Download Story JSON',
   formatLabel: 'Export Format',
+  engine3dLabel: '3D PBR Studio (Free Built-In)',
+  engine2dLabel: '2D Cartoon Studio',
+  engineWanLabel: 'Wan 2.2 / 2.1 AI (Optional Kaggle GPU)',
+  convertMp4Btn: 'Transcode Real MP4 (H.264)',
+  convertingMp4Btn: 'Transcoding MP4 via FFmpeg...',
 };
 
 export function getCartoonUiStrings(language: LanguageCode): CartoonStudioUiStrings {

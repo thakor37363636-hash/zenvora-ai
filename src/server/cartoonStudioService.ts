@@ -9,10 +9,13 @@ import type {
   CartoonCharacterSpec,
   CartoonExpression,
   CartoonHairStyle,
+  CartoonRenderEngine,
   CartoonSceneActorState,
   CartoonSceneSpec,
+  CartoonSoundEffect,
   CartoonSpecies,
   CartoonStoryProject,
+  CartoonTimeOfDay,
   CartoonTransitionType,
   CartoonTtsResult,
   CartoonWeatherType,
@@ -35,6 +38,7 @@ export interface GenerateCartoonStoryInput {
   storyPrompt: string;
   language?: LanguageCode;
   style?: VideoStyle;
+  renderEngine?: CartoonRenderEngine;
   aspectRatio?: VideoAspectRatio;
   resolution?: VideoResolution;
   bgMusicStyle?: CartoonBgmStyle;
@@ -46,7 +50,16 @@ export interface GenerateCartoonStoryInput {
   parentSignal?: AbortSignal;
 }
 
-const VALID_SPECIES: CartoonSpecies[] = ['human', 'robot', 'elephant', 'lion'];
+const VALID_SPECIES: CartoonSpecies[] = [
+  'human',
+  'robot',
+  'elephant',
+  'lion',
+  'bird',
+  'dog',
+  'monkey',
+  'deer',
+];
 const VALID_BUILDS: CartoonBodyBuild[] = ['slim', 'standard', 'broad', 'compact'];
 const VALID_HAIRS: CartoonHairStyle[] = [
   'spiky',
@@ -66,7 +79,16 @@ const VALID_ACCESSORIES: CartoonAccessory[] = [
   'crown',
   'badge',
 ];
-const VALID_ACTIONS: CartoonAction[] = ['walk', 'run', 'jump', 'dance', 'wave', 'talk', 'idle'];
+const VALID_ACTIONS: CartoonAction[] = [
+  'walk',
+  'run',
+  'sit',
+  'jump',
+  'dance',
+  'wave',
+  'talk',
+  'idle',
+];
 const VALID_EXPRESSIONS: CartoonExpression[] = [
   'happy',
   'sad',
@@ -78,13 +100,23 @@ const VALID_EXPRESSIONS: CartoonExpression[] = [
 const VALID_BACKGROUNDS: CartoonBackgroundType[] = [
   'village',
   'forest',
+  'river',
+  'mountain',
   'courtroom',
   'darbar',
   'city',
   'school',
-  'river',
   'night',
   'space',
+];
+const VALID_TIMES_OF_DAY: CartoonTimeOfDay[] = ['dawn', 'day', 'golden-hour', 'night'];
+const VALID_SOUND_EFFECTS: CartoonSoundEffect[] = [
+  'none',
+  'chime',
+  'footsteps',
+  'fanfare',
+  'gavel',
+  'thunder',
 ];
 const VALID_CAMERAS: CartoonCameraMotion[] = [
   'zoom-in',
@@ -125,25 +157,63 @@ function pickEnum<T extends string>(value: unknown, valid: readonly T[], fallbac
 function detectBackgroundFromText(text: string): CartoonBackgroundType {
   const lower = text.toLowerCase();
   if (/court|judge|lawyer|અદાલત|જજ|કોર્ટ|વકીલ|अदालत|जज|वकील/.test(lower)) return 'courtroom';
-  if (/king|queen|palace|darbar|birbal|akbar|રાજા|દરબાર|મહેલ|રાણી|राजा|दरबार|महल/.test(lower)) return 'darbar';
+  if (/king|queen|palace|darbar|birbal|akbar|રાજા|દરબાર|મહેલ|રાણી|બીરબલ|राजा|दरबार|महल|बीरबल/.test(lower)) return 'darbar';
   if (/space|galaxy|planet|rocket|moon|અવકાશ|ગ્રહ|રોકેટ|अंतरिक्ष|चांद|ग्रह/.test(lower)) return 'space';
   if (/night|star|dark|firefly|રાત|ચંદ્ર|તારા|रात|तारे|चाँद/.test(lower)) return 'night';
-  if (/river|lake|pond|ocean|boat|monsoon|rain|નદી|તળાવ|વરસાદ|સમુદ્ર|नदी|झील|बारिश/.test(lower)) return 'river';
+  if (/river|stream|brook|lake|pond|ocean|boat|monsoon|rain|નદી|કિનારો|તળાવ|ઝરણું|વરસાદ|સમુદ્ર|નૌકા|नदी|किनारा|झील|तालाब|झरना|बारिश/.test(lower)) return 'river';
+  if (/mountain|hill|valley|peak|cliff|waterfall|પર્વત|ડુંગર|પહાડ|ખીણ|ધોધ|पहाड़|पर्वत|घाटी|झरना/.test(lower)) return 'mountain';
   if (/school|class|teacher|student|book|શાળા|સ્કૂલ|શિક્ષક|પુસ્તક|स्कूल|शिक्षक|किताब/.test(lower)) return 'school';
-  if (/city|town|traffic|office|metro|shop|શહેર|બજાર|ઓફિસ|शहर|बाज़ार|दुकान/.test(lower)) return 'city';
-  if (/forest|jungle|tree|lion|elephant|peacock|જંગલ|વૃક્ષ|સિંહ|હાથી|મોર|जंगल|पेड़|शेर|हाथी|मोर/.test(lower)) return 'forest';
+  if (/city|town|traffic|office|metro|shop|bazaar|market|શહેર|બજાર|ઓફિસ|शहर|बाज़ार|दुकान/.test(lower)) return 'city';
+  if (/village|farm|hut|cottage|villager|farmer|kisan|sarpanch|ગામ|ગામડું|ખેતર|ઝૂંપડી|ગામવાસી|ખેડૂત|ગ્રામજન|गाँव|खेत|झोपड़ी|किसान|ग्रामीण/.test(lower)) return 'village';
+  if (/forest|jungle|woods|tree|lion|elephant|deer|monkey|stag|peacock|bird|parrot|જંગલ|વન|વૃક્ષ|સિંહ|હાથી|હરણ|વાંદરો|વાનર|મોર|પોપટ|પક્ષી|जंगल|वन|पेड़|शेर|हाथी|हिरण|बंदर|मोर|तोता|पक्षी/.test(lower)) return 'forest';
   return 'village';
+}
+
+function detectTimeOfDayFromText(text: string, bg: CartoonBackgroundType): CartoonTimeOfDay {
+  const lower = text.toLowerCase();
+  if (bg === 'night' || bg === 'space' || /night|midnight|moonlight|રાત|અંધારું|ચાંદની|रात|अंधेरा/.test(lower)) {
+    return 'night';
+  }
+  if (/dawn|sunrise|morning|સવાર|પ્રભાત|સૂર્યોદય|सुबह|प्रभात/.test(lower)) {
+    return 'dawn';
+  }
+  if (/sunset|evening|dusk|golden|સાંજ|સૂર્યાસ્ત|ગોધૂલિ|शाम|सूर्यास्त/.test(lower)) {
+    return 'golden-hour';
+  }
+  return 'day';
+}
+
+function detectWeatherFromText(
+  text: string,
+  bg: CartoonBackgroundType,
+  timeOfDay: CartoonTimeOfDay
+): CartoonWeatherType {
+  const lower = text.toLowerCase();
+  if (/rain|storm|monsoon|umbrella|વરસાદ|તોફાન|મેઘ|बारिश|तूफ़ान/.test(lower)) return 'rain';
+  if (bg === 'space' || timeOfDay === 'night') return bg === 'forest' ? 'fireflies' : 'stars';
+  if (/firefly|glow|જંગલ/.test(lower) && bg === 'forest') return 'fireflies';
+  if (timeOfDay === 'dawn' || timeOfDay === 'golden-hour' || bg === 'darbar') return 'sunbeams';
+  return 'sunbeams';
 }
 
 function buildCastForStory(storyPrompt: string, language: LanguageCode): CartoonCharacterSpec[] {
   const lower = storyPrompt.toLowerCase();
   const hasCourt = /court|judge|lawyer|police|અદાલત|જજ|પોલીસ|વકીલ|अदालत|जज|पुलिस/.test(lower);
-  const hasDarbar = /king|queen|birbal|akbar|tenali|darbar|રાજા|બિરબલ|દરબાર|મહેલ|राजा|बीरबल|दरबार/.test(lower);
-  const hasRobot = /robot|bot|ai|રોબોટ|રોબો|रोबोट/.test(lower);
-  const hasElephant = /elephant|hathi|haathi|હાથી|ગજ|हाथी/.test(lower);
-  const hasLion = /lion|tiger|સિંહ|વાઘ|शेर/.test(lower);
-  const hasGirl = /girl|sister|rani|priya|meera|princess|છોકરી|બહેન|રાણી|મીરા|लड़की|बहन|मीरा/.test(lower);
-  const hasFarmer = /farmer|kisan|ખેડૂત|किसान/.test(lower);
+  const hasDarbar = /king|queen|birbal|akbar|tenali|darbar|prince|princess|રાજા|રાણી|બિરબલ|બીરબલ|દરબાર|મહેલ|રાજકુમાર|રાજકુમારી|राजा|रानी|बीरबल|दरबार|राजकुमार/.test(lower);
+  const hasQueen = /queen|rani|princess|રાણી|મહારાણી|રાજકુમારી|रानी|महारानी|राजकुमारी/.test(lower);
+  const hasSchool = /school|teacher|student|guru|class|શાળા|શિક્ષક|વિદ્યાર્થી|ગુરુ|स्कूल|शिक्षक|छात्र/.test(lower);
+  const hasRobot = /\brobot\b|\bbot\b|\bai\b|રોબોટ|રોબો|रोबोट/.test(lower);
+  const hasElephant = /elephant|hathi|haathi|ગજુ|હાથી|ગજ|हाथी/.test(lower);
+  const hasLion = /lion|tiger|સિંહ|વાઘ|शेर|बाघ/.test(lower);
+  const hasMonkey = /monkey|bandar|vanar|langur|bunti|વાંદરો|વાનર|બંટી|બંદર|बंदर|वानर/.test(lower);
+  const hasDeer = /deer|fawn|stag|hiran|chital|હરણ|મૃગ|સાંભર|हिरण|मृग/.test(lower);
+  const hasBird = /bird|parrot|peacock|sparrow|crow|dove|swan|eagle|owl|pigeon|koel|પક્ષી|પોપટ|મોર|ચકલી|કાગડો|કબૂતર|હંસ|કોયલ|पक्षी|तोता|मोर|चिड़िया|कबूतर|हंस|कोयल/.test(lower);
+  const hasDog = /dog|puppy|moti|કૂતરો|ગલુડિયું|મોતી|कुत्ता|पिल्ला/.test(lower);
+  const hasVillageWoman = /kamla|kaki|woman|mother|dadi|nani|કમલા|કાકી|મહિલા|માતા|દાદી|कमला|काकी|महिला|माँ|दादी/.test(lower);
+  const hasGirl = hasVillageWoman || /girl|sister|rani|priya|meera|princess|diya|છોકરી|બહેન|રાણી|મીરા|દીયા|लड़की|बहन|मीरा/.test(lower);
+  const hasBoy = /\bboy\b|\bkid\b|aarav|\bson\b|student|છોકરો|બાળક|આરવ|લડકો|लड़का|बच्चा/.test(lower);
+  const hasFarmer = /farmer|kisan|villager|village|sarpanch|ખેડૂત|ગામવાસી|ગામ|ગ્રામજન|સરપંચ|किसान|गाँव|ग्रामीण|सरपंच/.test(lower);
+  const hasWarrior = /warrior|soldier|guard|સેનાપતિ|સિપાહી|સૈનિક|सिपाही|योद्धा/.test(lower);
 
   const label = (gu: string, hi: string, en: string) =>
     language === 'gu' ? gu : language === 'hi' ? hi : en;
@@ -211,9 +281,10 @@ function buildCastForStory(storyPrompt: string, language: LanguageCode): Cartoon
   }
 
   if (hasDarbar) {
-    return [
+    const darbarCast: CartoonCharacterSpec[] = [
       {
         id: 'char_king',
+        libraryId: 'lib_king',
         name: label('મહારાજા', 'महाराजा', 'King'),
         role: label('રાજા', 'राजा', 'Monarch'),
         species: 'human',
@@ -233,7 +304,8 @@ function buildCastForStory(storyPrompt: string, language: LanguageCode): Cartoon
       },
       {
         id: 'char_birbal',
-        name: label('ચતુર બિરબલ', 'चतुर बीरबल', 'Wise Birbal'),
+        libraryId: 'lib_advisor',
+        name: label('ચતુર બીરબલ', 'चतुर बीरबल', 'Wise Birbal'),
         role: label('સલાહકાર', 'सलाहकार', 'Advisor'),
         species: 'human',
         bodyBuild: 'standard',
@@ -250,96 +322,395 @@ function buildCastForStory(storyPrompt: string, language: LanguageCode): Cartoon
         voiceRate: 1.02,
         geminiVoiceName: 'Puck',
       },
+      hasQueen
+        ? {
+            id: 'char_queen',
+            libraryId: 'lib_queen',
+            name: label('મહારાણી', 'महारानी', 'Queen'),
+            role: label('રાણી', 'रानी', 'Queen'),
+            species: 'human',
+            bodyBuild: 'slim',
+            hairStyle: 'crown',
+            accessory: 'scarf',
+            shirtColor: '#be185d',
+            pantsColor: '#831843',
+            accentColor: '#fde047',
+            skinTone: '#f6cca9',
+            hairColor: '#1e1b2e',
+            scale: 0.98,
+            voiceGender: 'female',
+            voicePitch: 1.2,
+            voiceRate: 1.0,
+            geminiVoiceName: 'Kore',
+          }
+        : {
+            id: 'char_friend',
+            libraryId: 'lib_woman',
+            name: label('મીરા', 'मीरा', 'Meera'),
+            role: label('દરબારી', 'दरबारी', 'Storyteller'),
+            species: 'human',
+            bodyBuild: 'slim',
+            hairStyle: 'ponytail',
+            accessory: 'none',
+            shirtColor: '#10b981',
+            pantsColor: '#065f46',
+            accentColor: '#f43f5e',
+            skinTone: '#f5c7a2',
+            hairColor: '#27201c',
+            scale: 0.96,
+            voiceGender: 'female',
+            voicePitch: 1.24,
+            voiceRate: 1.02,
+            geminiVoiceName: 'Kore',
+          },
+    ];
+    if (hasBird) {
+      darbarCast.push({
+        id: 'char_bird',
+        libraryId: 'lib_bird',
+        name: label('મીઠુ પોપટ', 'मिठ्ठू तोता', 'Mithu Bird'),
+        role: label('દરબારી પક્ષી', 'दरबारी पक्षी', 'Royal Bird'),
+        species: 'bird',
+        bodyBuild: 'compact',
+        hairStyle: 'spiky',
+        accessory: 'none',
+        shirtColor: '#10b981',
+        pantsColor: '#059669',
+        accentColor: '#fbbf24',
+        skinTone: '#34d399',
+        hairColor: '#ef4444',
+        scale: 0.86,
+        voiceGender: 'child',
+        voicePitch: 1.34,
+        voiceRate: 1.08,
+        geminiVoiceName: 'Zephyr',
+      });
+    }
+    return darbarCast.slice(0, 4);
+  }
+
+  if (hasSchool && !hasElephant && !hasLion && !hasRobot) {
+    return [
       {
-        id: 'char_friend',
-        name: label('મીરા', 'मीरा', 'Meera'),
-        role: label('દરબારી', 'दरबारी', 'Storyteller'),
+        id: 'char_teacher',
+        libraryId: 'lib_teacher',
+        name: label('ગુરુજી', 'गुरुजी', 'Teacher'),
+        role: label('શિક્ષક', 'शिक्षक', 'Teacher'),
+        species: 'human',
+        bodyBuild: 'standard',
+        hairStyle: 'bob',
+        accessory: 'glasses',
+        shirtColor: '#0f766e',
+        pantsColor: '#1e293b',
+        accentColor: '#fbbf24',
+        skinTone: '#f2be94',
+        hairColor: '#94a3b8',
+        scale: 1.04,
+        voiceGender: 'male',
+        voicePitch: 0.94,
+        voiceRate: 0.98,
+        geminiVoiceName: 'Charon',
+      },
+      {
+        id: 'char_student',
+        libraryId: 'lib_boy',
+        name: label('આરવ', 'आरव', 'Aarav'),
+        role: label('વિદ્યાર્થી', 'छात्र', 'Student'),
+        species: 'human',
+        bodyBuild: 'compact',
+        hairStyle: 'cap',
+        accessory: 'none',
+        shirtColor: '#3b82f6',
+        pantsColor: '#0f172a',
+        accentColor: '#34d399',
+        skinTone: '#f4c7a1',
+        hairColor: '#1e1b2e',
+        scale: 0.9,
+        voiceGender: 'child',
+        voicePitch: 1.24,
+        voiceRate: 1.05,
+        geminiVoiceName: 'Puck',
+      },
+      {
+        id: 'char_diya',
+        libraryId: 'lib_girl',
+        name: label('દીયા', 'दीया', 'Diya'),
+        role: label('સાથી', 'साथी', 'Classmate'),
         species: 'human',
         bodyBuild: 'slim',
         hairStyle: 'ponytail',
         accessory: 'none',
-        shirtColor: '#10b981',
-        pantsColor: '#065f46',
-        accentColor: '#f43f5e',
+        shirtColor: '#ec4899',
+        pantsColor: '#1e293b',
+        accentColor: '#fde047',
         skinTone: '#f5c7a2',
         hairColor: '#27201c',
-        scale: 0.96,
+        scale: 0.9,
         voiceGender: 'female',
-        voicePitch: 1.24,
-        voiceRate: 1.02,
+        voicePitch: 1.28,
+        voiceRate: 1.05,
         geminiVoiceName: 'Kore',
       },
     ];
   }
 
-  const cast: CartoonCharacterSpec[] = [
-    {
-      id: 'char_lead',
-      name: hasElephant
-        ? label('ગજુ હાથી', 'गज्जू हाथी', 'Gaju Elephant')
-        : hasLion
-        ? label('શેરુ સિંહ', 'शेरू सिंह', 'Sheru Lion')
-        : hasFarmer
-        ? label('કિસાન કાકા', 'किसान काका', 'Kisan Kaka')
-        : label('આરવ', 'आरव', 'Aarav'),
-      role: label('મુખ્ય હીરો', 'मुख्य नायक', 'Hero'),
-      species: hasElephant ? 'elephant' : hasLion ? 'lion' : 'human',
-      bodyBuild: hasElephant ? 'broad' : 'standard',
-      hairStyle: hasFarmer ? 'turban' : 'spiky',
-      accessory: hasFarmer ? 'mustache' : 'scarf',
-      shirtColor: hasElephant ? '#94a3b8' : hasLion ? '#f59e0b' : '#10b981',
-      pantsColor: '#1e293b',
+  const cast: CartoonCharacterSpec[] = [];
+  if (hasElephant) {
+    cast.push({
+      id: 'char_elephant',
+      libraryId: 'lib_elephant',
+      name: label('ગજુ હાથી', 'गज्जू हाथी', 'Gaju Elephant'),
+      role: label('પ્રાણી મિત્ર', 'प्राणी मित्र', 'Elephant Friend'),
+      species: 'elephant',
+      bodyBuild: 'broad',
+      hairStyle: 'bald',
+      accessory: 'none',
+      shirtColor: '#94a3b8',
+      pantsColor: '#64748b',
       accentColor: '#fbbf24',
-      skinTone: hasElephant ? '#94a3b8' : hasLion ? '#fbbf24' : '#f4c39a',
-      hairColor: '#1e1b2e',
-      scale: hasElephant ? 1.12 : 1.0,
+      skinTone: '#94a3b8',
+      hairColor: '#475569',
+      scale: 1.12,
       voiceGender: 'male',
-      voicePitch: hasElephant ? 0.8 : 1.12,
+      voicePitch: 0.8,
+      voiceRate: 0.98,
+      geminiVoiceName: 'Charon',
+    });
+  }
+  if (hasLion) {
+    cast.push({
+      id: 'char_lion',
+      libraryId: 'lib_lion',
+      name: label('શેરુ સિંહ', 'शेरू सिंह', 'Sheru Lion'),
+      role: label('જંગલનો રાજા', 'जंगल का राजा', 'Lion Hero'),
+      species: 'lion',
+      bodyBuild: 'broad',
+      hairStyle: 'bald',
+      accessory: 'none',
+      shirtColor: '#f59e0b',
+      pantsColor: '#d97706',
+      accentColor: '#b45309',
+      skinTone: '#fbbf24',
+      hairColor: '#92400e',
+      scale: 1.06,
+      voiceGender: 'male',
+      voicePitch: 0.84,
+      voiceRate: 0.98,
+      geminiVoiceName: 'Fenrir',
+    });
+  }
+  if (hasMonkey) {
+    cast.push({
+      id: 'char_monkey',
+      libraryId: 'lib_monkey',
+      name: label('બંટી વાંદરો', 'बंटी बंदर', 'Bunti Monkey'),
+      role: label('ચંચળ વાંદરો', 'चंचल बंदर', 'Playful Monkey'),
+      species: 'monkey',
+      bodyBuild: 'compact',
+      hairStyle: 'bald',
+      accessory: 'none',
+      shirtColor: '#92400e',
+      pantsColor: '#78350f',
+      accentColor: '#fde68a',
+      skinTone: '#fcd34d',
+      hairColor: '#451a03',
+      scale: 0.92,
+      voiceGender: 'child',
+      voicePitch: 1.28,
+      voiceRate: 1.08,
+      geminiVoiceName: 'Puck',
+    });
+  }
+  if (hasDeer) {
+    cast.push({
+      id: 'char_deer',
+      libraryId: 'lib_deer',
+      name: label('ચિંટુ હરણ', 'चिंटू हिरण', 'Chintu Deer'),
+      role: label('નમણું હરણ', 'प्यारा हिरण', 'Gentle Deer'),
+      species: 'deer',
+      bodyBuild: 'slim',
+      hairStyle: 'bald',
+      accessory: 'none',
+      shirtColor: '#d97706',
+      pantsColor: '#b45309',
+      accentColor: '#fef3c7',
+      skinTone: '#f59e0b',
+      hairColor: '#78350f',
+      scale: 0.96,
+      voiceGender: 'female',
+      voicePitch: 1.22,
+      voiceRate: 1.04,
+      geminiVoiceName: 'Kore',
+    });
+  }
+  if (hasBird) {
+    cast.push({
+      id: 'char_bird',
+      libraryId: 'lib_bird',
+      name: label('મીઠુ પોપટ', 'मिठ्ठू तोता', 'Mithu Bird'),
+      role: label('ઉડતું પક્ષી', 'उड़ता पक्षी', 'Winged Friend'),
+      species: 'bird',
+      bodyBuild: 'compact',
+      hairStyle: 'spiky',
+      accessory: 'none',
+      shirtColor: '#10b981',
+      pantsColor: '#059669',
+      accentColor: '#fbbf24',
+      skinTone: '#34d399',
+      hairColor: '#ef4444',
+      scale: 0.88,
+      voiceGender: 'child',
+      voicePitch: 1.34,
+      voiceRate: 1.08,
+      geminiVoiceName: 'Zephyr',
+    });
+  }
+  if (hasDog) {
+    cast.push({
+      id: 'char_dog',
+      libraryId: 'lib_dog',
+      name: label('મોતી', 'मोती', 'Moti Dog'),
+      role: label('વફાદાર મિત્ર', 'वफ़ादार दोस्त', 'Loyal Dog'),
+      species: 'dog',
+      bodyBuild: 'compact',
+      hairStyle: 'bald',
+      accessory: 'scarf',
+      shirtColor: '#d97706',
+      pantsColor: '#b45309',
+      accentColor: '#ef4444',
+      skinTone: '#f59e0b',
+      hairColor: '#78350f',
+      scale: 0.92,
+      voiceGender: 'child',
+      voicePitch: 1.2,
+      voiceRate: 1.06,
+      geminiVoiceName: 'Puck',
+    });
+  }
+  if (hasRobot) {
+    cast.push({
+      id: 'char_robot',
+      libraryId: 'lib_robot',
+      name: label('રોબો મિત્ર', 'रोबो दोस्त', 'Robo Buddy'),
+      role: label('AI મિત્ર', 'AI दोस्त', 'AI Companion'),
+      species: 'robot',
+      bodyBuild: 'compact',
+      hairStyle: 'bald',
+      accessory: 'badge',
+      shirtColor: '#06b6d4',
+      pantsColor: '#0f172a',
+      accentColor: '#34d399',
+      skinTone: '#e2e8f0',
+      hairColor: '#38bdf8',
+      scale: 0.94,
+      voiceGender: 'child',
+      voicePitch: 1.32,
+      voiceRate: 1.05,
+      geminiVoiceName: 'Zephyr',
+    });
+  }
+
+  const hasNatureAnimalOnly = cast.length > 0 && !hasBoy && !hasGirl && !hasFarmer && !hasWarrior;
+
+  if (cast.length === 0) {
+    cast.push({
+      id: 'char_lead',
+      libraryId: hasFarmer ? 'lib_villager' : hasWarrior ? 'lib_warrior' : hasBoy ? 'lib_boy' : 'lib_man',
+      name: hasFarmer
+        ? label('કિસાન કાકા', 'किसान काका', 'Kisan Kaka')
+        : hasWarrior
+        ? label('વીર સૈનિક', 'वीर सैनिक', 'Warrior Veer')
+        : label('આરવ', 'आरव', 'Aarav'),
+      role: hasFarmer
+        ? label('ગામવાસી ખેડૂત', 'ग्रामीण किसान', 'Villager Farmer')
+        : label('મુખ્ય હીરો', 'मुख्य नायक', 'Hero'),
+      species: 'human',
+      bodyBuild: hasFarmer || hasWarrior ? 'broad' : 'standard',
+      hairStyle: hasFarmer ? 'turban' : hasWarrior ? 'cap' : 'spiky',
+      accessory: hasFarmer || hasWarrior ? 'mustache' : 'scarf',
+      shirtColor: hasFarmer ? '#f97316' : '#10b981',
+      pantsColor: hasFarmer ? '#7c2d12' : '#1e293b',
+      accentColor: '#fbbf24',
+      skinTone: '#f4c39a',
+      hairColor: '#1e1b2e',
+      scale: 1.0,
+      voiceGender: 'male',
+      voicePitch: 1.08,
       voiceRate: 1.02,
-      geminiVoiceName: hasElephant ? 'Charon' : 'Puck',
-    },
-    {
+      geminiVoiceName: 'Puck',
+    });
+  }
+
+  if (cast.length === 1 && hasNatureAnimalOnly) {
+    cast.push({
+      id: 'char_nature_bird',
+      libraryId: 'lib_bird',
+      name: label('મીઠુ પોપટ', 'मिठ्ठू तोता', 'Mithu Bird'),
+      role: label('વન મિત્ર પક્ષી', 'वन मित्र पक्षी', 'Forest Bird'),
+      species: 'bird',
+      bodyBuild: 'compact',
+      hairStyle: 'spiky',
+      accessory: 'none',
+      shirtColor: '#10b981',
+      pantsColor: '#059669',
+      accentColor: '#fbbf24',
+      skinTone: '#34d399',
+      hairColor: '#ef4444',
+      scale: 0.88,
+      voiceGender: 'child',
+      voicePitch: 1.34,
+      voiceRate: 1.08,
+      geminiVoiceName: 'Zephyr',
+    });
+  }
+
+  if (cast.length < 2) {
+    const useVillageWoman = hasVillageWoman || hasFarmer;
+    const useFemale = hasGirl || hasFarmer;
+    cast.push({
       id: 'char_partner',
-      name: hasRobot
-        ? label('રોબો મિત્ર', 'रोबो दोस्त', 'Robo Buddy')
-        : hasLion && hasElephant
-        ? label('શેરુ સિંહ', 'शेरू सिंह', 'Sheru Lion')
+      libraryId: useVillageWoman ? 'lib_village_woman' : hasGirl ? 'lib_girl' : 'lib_man',
+      name: useVillageWoman
+        ? label('કમલા કાકી', 'कमला काकी', 'Kamla Ben')
         : hasGirl
         ? label('દીયા', 'दीया', 'Diya')
         : label('કબીર', 'कबीर', 'Kabir'),
-      role: label('ખાસ મિત્ર', 'खास दोस्त', 'Companion'),
-      species: hasRobot ? 'robot' : hasLion && hasElephant ? 'lion' : 'human',
-      bodyBuild: hasRobot ? 'compact' : 'slim',
-      hairStyle: hasRobot ? 'bald' : hasGirl ? 'ponytail' : 'cap',
-      accessory: hasRobot ? 'badge' : 'glasses',
-      shirtColor: hasRobot ? '#06b6d4' : hasGirl ? '#ec4899' : '#3b82f6',
-      pantsColor: '#0f172a',
-      accentColor: '#34d399',
-      skinTone: hasRobot ? '#e2e8f0' : '#f5c7a2',
+      role: useVillageWoman
+        ? label('ગ્રામ્ય મહિલા', 'ग्रामीण महिला', 'Villager')
+        : label('ખાસ મિત્ર', 'खास दोस्त', 'Companion'),
+      species: 'human',
+      bodyBuild: useFemale ? 'slim' : 'standard',
+      hairStyle: useFemale ? 'ponytail' : 'cap',
+      accessory: useVillageWoman ? 'scarf' : hasGirl ? 'none' : 'glasses',
+      shirtColor: useVillageWoman ? '#e11d48' : hasGirl ? '#ec4899' : '#3b82f6',
+      pantsColor: useVillageWoman ? '#be123c' : '#0f172a',
+      accentColor: '#fbbf24',
+      skinTone: '#f5c7a2',
       hairColor: '#1e1b2e',
-      scale: hasRobot ? 0.94 : 0.96,
-      voiceGender: hasRobot ? 'child' : hasGirl ? 'female' : 'male',
-      voicePitch: hasRobot ? 1.32 : hasGirl ? 1.24 : 1.04,
-      voiceRate: 1.05,
-      geminiVoiceName: hasGirl ? 'Kore' : 'Zephyr',
-    },
-  ];
+      scale: 0.96,
+      voiceGender: useFemale ? 'female' : 'male',
+      voicePitch: useFemale ? 1.22 : 1.04,
+      voiceRate: 1.04,
+      geminiVoiceName: useFemale ? 'Kore' : 'Zephyr',
+    });
+  }
 
-  if (!hasElephant && !hasLion) {
+  if (cast.length === 2 && !hasElephant && !hasLion && !hasMonkey && !hasDeer) {
     cast.push({
       id: 'char_elder',
+      libraryId: 'lib_teacher',
       name: label('દાદાજી', 'दादाजी', 'Grandpa'),
-      role: label('માર્ગદર્શક', 'मार्गदर्शक', 'Mentor'),
+      role: label('માર્ગદર્શક', 'मार्गदर्शक', 'Village Elder'),
       species: 'human',
-      bodyBuild: 'broad',
-      hairStyle: 'turban',
-      accessory: 'mustache',
-      shirtColor: '#f97316',
-      pantsColor: '#7c2d12',
-      accentColor: '#fde047',
+      bodyBuild: 'standard',
+      hairStyle: 'bob',
+      accessory: 'glasses',
+      shirtColor: '#f8fafc',
+      pantsColor: '#475569',
+      accentColor: '#16a34a',
       skinTone: '#efc198',
-      hairColor: '#e2e8f0',
-      scale: 1.04,
+      hairColor: '#cbd5e1',
+      scale: 1.02,
       voiceGender: 'male',
       voicePitch: 0.86,
       voiceRate: 0.94,
@@ -347,7 +718,7 @@ function buildCastForStory(storyPrompt: string, language: LanguageCode): Cartoon
     });
   }
 
-  return cast;
+  return cast.slice(0, 4);
 }
 
 function splitStorySentences(storyPrompt: string): string[] {
@@ -362,7 +733,9 @@ export function buildDeterministicCartoonStory(
 ): CartoonStoryProject {
   const cleanPrompt = input.storyPrompt.trim();
   const language = input.language ?? detectPromptInputLanguage(cleanPrompt, 'gu');
-  const style: VideoStyle = input.style ?? 'cartoon';
+  const style: VideoStyle = input.style ?? (input.renderEngine === '2d-cartoon' ? 'cartoon' : '3d');
+  const renderEngine: CartoonRenderEngine =
+    input.renderEngine ?? (style === 'cartoon' ? '2d-cartoon' : '3d-pbr');
   const aspectRatio: VideoAspectRatio = input.aspectRatio ?? '9:16';
   const resolution: VideoResolution = input.resolution ?? '720p';
   const bgMusicStyle: CartoonBgmStyle = input.bgMusicStyle ?? 'cheerful';
@@ -372,6 +745,11 @@ export function buildDeterministicCartoonStory(
   const characters = buildCastForStory(cleanPrompt, language);
   const sentences = splitStorySentences(cleanPrompt);
   const defaultBackground = detectBackgroundFromText(cleanPrompt);
+  const defaultTimeOfDay = detectTimeOfDayFromText(cleanPrompt, defaultBackground);
+  const defaultWeather = detectWeatherFromText(cleanPrompt, defaultBackground, defaultTimeOfDay);
+  const hasSitCue = /sit|seat|throne|bench|chair|બેસે|બેઠા|ગાદી|ખુરશી|बैठ|गद्दी|सिंहासन/.test(
+    cleanPrompt.toLowerCase()
+  );
 
   const sceneBlueprints: Array<{
     titleGu: string;
@@ -387,6 +765,7 @@ export function buildDeterministicCartoonStory(
     camera: CartoonCameraMotion;
     transition: CartoonTransitionType;
     weather: CartoonWeatherType;
+    soundEffect: CartoonSoundEffect;
     startX0: number;
     targetX0: number;
     startX1: number;
@@ -396,25 +775,26 @@ export function buildDeterministicCartoonStory(
       titleGu: 'દ્રશ્ય ૧: વાર્તાની શરૂઆત અને મિલન',
       titleHi: 'दृश्य 1: कहानी की शुरुआत और मुलाक़ात',
       titleEn: 'Scene 1: Opening Arrival & Greeting',
-      dialogueGu: (c0, c1) => `નમસ્તે ${c1}! ચાલો આજે એક નવી અને મજેદાર સફરની શરૂઆત કરીએ!`,
-      dialogueHi: (c0, c1) => `नमस्ते ${c1}! चलो आज एक नए और मज़ेदार सफ़र की शुरुआत करें!`,
+      dialogueGu: (_c0, c1) => `નમસ્તે ${c1}! ચાલો આજે એક નવી અને મજેદાર સફરની શરૂઆત કરીએ!`,
+      dialogueHi: (_c0, c1) => `नमस्ते ${c1}! चलो आज एक नए और मज़ेदार सफ़र की शुरुआत करें!`,
       dialogueEn: (_c0, c1) => `Hello ${c1}! Let us start our exciting new adventure today!`,
-      primaryAction: 'walk',
+      primaryAction: defaultBackground === 'darbar' || defaultBackground === 'courtroom' || hasSitCue ? 'sit' : 'walk',
       secondaryAction: 'wave',
       primaryExpr: 'happy',
       secondaryExpr: 'happy',
       camera: 'zoom-in',
       transition: 'crossfade',
-      weather: 'sunbeams',
-      startX0: 0.16,
-      targetX0: 0.34,
-      startX1: 0.72,
+      weather: defaultWeather,
+      soundEffect: defaultBackground === 'courtroom' ? 'gavel' : 'chime',
+      startX0: 0.2,
+      targetX0: defaultBackground === 'darbar' || defaultBackground === 'courtroom' ? 0.34 : 0.36,
+      startX1: 0.74,
       targetX1: 0.66,
     },
     {
       titleGu: 'દ્રશ્ય ૨: ઝડપી દોડ અને આશ્ચર્ય',
       titleHi: 'दृश्य 2: तेज़ दौड़ और बड़ा आश्चर्य',
-      titleEn: 'Scene 2: Energetic Chase & Surprise',
+      titleEn: 'Scene 2: Energetic Action & Surprise',
       dialogueGu: () => `અરે વાહ! જરા જુઓ તો ખરા, સામે કંઈક અનોખું અને ચોંકાવનારું બની રહ્યું છે!`,
       dialogueHi: () => `अरे वाह! ज़रा उधर देखो, सामने कुछ बहुत ही अनोखा और हैरान करने वाला हो रहा है!`,
       dialogueEn: () => `Whoa! Look over there—something unexpected and amazing is happening!`,
@@ -424,11 +804,12 @@ export function buildDeterministicCartoonStory(
       secondaryExpr: 'angry',
       camera: 'pan-right',
       transition: 'slide-left',
-      weather: 'clear',
+      weather: defaultWeather === 'rain' ? 'rain' : 'clear',
+      soundEffect: 'footsteps',
       startX0: 0.18,
       targetX0: 0.52,
       startX1: 0.68,
-      targetX1: 0.80,
+      targetX1: 0.8,
     },
     {
       titleGu: 'દ્રશ્ય ૩: મુખ્ય સંવાદ અને સમજદારી',
@@ -438,15 +819,16 @@ export function buildDeterministicCartoonStory(
       dialogueHi: () => `चिंता मत करो, हम सब मिलकर हिम्मत और समझदारी से रास्ता निकाल लेंगे!`,
       dialogueEn: () => `Do not worry—together with courage and wisdom, we will solve this!`,
       primaryAction: 'talk',
-      secondaryAction: 'idle',
-      primaryExpr: 'sad',
+      secondaryAction: hasSitCue || defaultBackground === 'school' ? 'sit' : 'idle',
+      primaryExpr: 'thinking',
       secondaryExpr: 'talking',
       camera: 'follow-speaker',
       transition: 'wipe-right',
-      weather: defaultBackground === 'night' || defaultBackground === 'forest' ? 'fireflies' : 'sunbeams',
+      weather: defaultBackground === 'night' || defaultBackground === 'forest' ? 'fireflies' : defaultWeather,
+      soundEffect: defaultWeather === 'rain' ? 'thunder' : 'chime',
       startX0: 0.32,
       targetX0: 0.36,
-      startX1: 0.70,
+      startX1: 0.7,
       targetX1: 0.64,
     },
     {
@@ -463,6 +845,7 @@ export function buildDeterministicCartoonStory(
       camera: 'zoom-out',
       transition: 'zoom-crossfade',
       weather: defaultBackground === 'night' || defaultBackground === 'space' ? 'stars' : 'sunbeams',
+      soundEffect: 'fanfare',
       startX0: 0.34,
       targetX0: 0.38,
       startX1: 0.66,
@@ -490,10 +873,17 @@ export function buildDeterministicCartoonStory(
 
     const sceneBackground =
       i === 1 && defaultBackground === 'village'
+        ? 'river'
+        : i === 2 && defaultBackground === 'village'
         ? 'forest'
         : i === 2 && defaultBackground === 'forest'
         ? 'river'
+        : i === 3 && (defaultBackground === 'forest' || defaultBackground === 'river')
+        ? 'mountain'
         : defaultBackground;
+
+    const sceneTimeOfDay: CartoonTimeOfDay =
+      i === sceneCount - 1 && defaultTimeOfDay === 'day' ? 'golden-hour' : defaultTimeOfDay;
 
     const actors: CartoonSceneActorState[] = characters.map((char, cIdx) => {
       if (cIdx === 0) {
@@ -520,12 +910,12 @@ export function buildDeterministicCartoonStory(
       }
       return {
         characterId: char.id,
-        action: i === sceneCount - 1 ? 'dance' : 'idle',
+        action: i === sceneCount - 1 ? 'dance' : cIdx === 2 && hasSitCue ? 'sit' : 'idle',
         expression: i === 2 ? 'thinking' : 'happy',
-        startX: 0.5,
-        targetX: 0.5,
+        startX: clamp(0.5 + (cIdx - 2) * 0.16, 0.16, 0.86),
+        targetX: clamp(0.5 + (cIdx - 2) * 0.16, 0.16, 0.86),
         yOffset: 0,
-        facing: 1,
+        facing: cIdx % 2 === 0 ? 1 : -1,
       };
     });
 
@@ -536,19 +926,29 @@ export function buildDeterministicCartoonStory(
         ? bp.titleHi
         : bp.titleEn;
 
+    const subjectTerms = characters.map((c) => `${c.species} ${c.name}`).join(' and ');
+    const bgDesc = sceneBackground === 'darbar' ? 'royal Indian darbar palace throne room' : sceneBackground === 'courtroom' ? 'grand royal courtroom with judge and lawyers' : sceneBackground === 'river' ? 'flowing river with stones and green banks' : sceneBackground === 'mountain' ? 'snowy mountain valley with a cascading waterfall' : sceneBackground === 'forest' ? 'lush magical green forest with trees and fireflies' : 'traditional Indian village with dirt path and mud houses';
+    const artPrompt = `High quality 3D animated cartoon movie still, ${subjectTerms}, ${bgDesc}, cinematic lighting, vibrant colors, Pixar Disney 3D render style, 4k`;
+    const encodedPrompt = encodeURIComponent(artPrompt);
+    const aiImageUrl = `https://pollinations.ai/p/${encodedPrompt}?width=1280&height=720&seed=${100 + i}&nologo=true`;
+
     scenes.push({
       id: `scene_${i + 1}`,
       sceneNumber: i + 1,
       title: i >= 4 ? `${title} (${i + 1})` : title,
       background: sceneBackground,
+      timeOfDay: sceneTimeOfDay,
       durationSec: durationPerScene,
       camera: bp.camera,
       transition: bp.transition,
       weather: bp.weather,
+      soundEffect: bp.soundEffect,
       speakerCharacterId: speaker.id,
       dialogue,
       caption: dialogue,
       actors,
+      aiArtPrompt: artPrompt,
+      aiImageUrl,
     });
   }
 
@@ -562,13 +962,14 @@ export function buildDeterministicCartoonStory(
     storyPrompt: cleanPrompt,
     language,
     style,
+    renderEngine,
     aspectRatio,
     resolution,
     bgMusicStyle,
     characters,
     scenes,
     engineUsed: 'local-fallback',
-    modelUsed: 'zenvora-local-cartoon-director-v2',
+    modelUsed: 'zenvora-local-3d-cartoon-director-v3',
     fallbackUsed: false,
     createdAt: now,
     updatedAt: now,
@@ -640,9 +1041,10 @@ export async function generateCartoonStoryProject(
   }
 
   const systemInstruction = [
-    'You are the ZENVORA AI 2D Cartoon Animation Director.',
-    'Convert the user story into a consistent multi-character 2D cartoon storyboard JSON object.',
+    'You are the ZENVORA AI 3D & 2D Cartoon Animation Director.',
+    'Convert the user story into a consistent multi-character animated cartoon storyboard JSON object.',
     'CRITICAL: Characters must keep consistent `id`, `species`, `hairStyle`, `shirtColor`, `pantsColor`, `skinTone`, `voicePitch` across EVERY scene.',
+    'Detect animals (elephant, lion, monkey, deer, bird, dog), robots, royal/school/court/Indian village roles, environments (`village`, `forest`, `river`, `mountain`, `darbar`, `courtroom`, `city`, `school`, `night`, `space`), timeOfDay (`dawn`, `day`, `golden-hour`, `night`), weather, and actions including `sit`.',
     'Write `title`, `character.name`, `character.role`, `scene.title`, `scene.dialogue`, and `scene.caption` naturally in the requested language (`gu`, `hi`, or `en`).',
     'Output strictly valid JSON matching the exact schema keys and enum values.',
   ].join(' ');
@@ -662,6 +1064,8 @@ export async function generateCartoonStoryProject(
       action: VALID_ACTIONS,
       expression: VALID_EXPRESSIONS,
       background: VALID_BACKGROUNDS,
+      timeOfDay: VALID_TIMES_OF_DAY,
+      soundEffect: VALID_SOUND_EFFECTS,
       camera: VALID_CAMERAS,
       transition: VALID_TRANSITIONS,
       weather: VALID_WEATHERS,
@@ -695,10 +1099,12 @@ export async function generateCartoonStoryProject(
           sceneNumber: 1,
           title: 'string in user language',
           background: 'village',
+          timeOfDay: 'day',
           durationSec: 5,
           camera: 'zoom-in',
           transition: 'crossfade',
           weather: 'sunbeams',
+          soundEffect: 'chime',
           speakerCharacterId: 'char_1',
           dialogue: 'spoken line in user language',
           caption: 'subtitle line in user language',
@@ -743,6 +1149,7 @@ export async function generateCartoonStoryProject(
           rec.voiceGender === 'female' || rec.voiceGender === 'child' ? rec.voiceGender : 'male';
         return {
           id: rawId,
+          libraryId: fb.libraryId,
           name: typeof rec.name === 'string' && rec.name.trim() ? rec.name.trim() : fb.name,
           role: typeof rec.role === 'string' && rec.role.trim() ? rec.role.trim() : fb.role,
           species: pickEnum(rec.species, VALID_SPECIES, fb.species),
@@ -843,6 +1250,7 @@ export async function generateCartoonStoryProject(
           title:
             typeof rec.title === 'string' && rec.title.trim() ? rec.title.trim() : fbScene.title,
           background: pickEnum(rec.background, VALID_BACKGROUNDS, fbScene.background),
+          timeOfDay: pickEnum(rec.timeOfDay, VALID_TIMES_OF_DAY, fbScene.timeOfDay ?? 'day'),
           durationSec:
             typeof rec.durationSec === 'number' && Number.isFinite(rec.durationSec)
               ? clamp(Math.round(rec.durationSec), 2, 15)
@@ -850,6 +1258,7 @@ export async function generateCartoonStoryProject(
           camera: pickEnum(rec.camera, VALID_CAMERAS, fbScene.camera),
           transition: pickEnum(rec.transition, VALID_TRANSITIONS, fbScene.transition),
           weather: pickEnum(rec.weather, VALID_WEATHERS, fbScene.weather),
+          soundEffect: pickEnum(rec.soundEffect, VALID_SOUND_EFFECTS, fbScene.soundEffect ?? 'none'),
           speakerCharacterId: rawSpeaker,
           dialogue,
           caption:

@@ -6,6 +6,7 @@ import type {
   CartoonSceneActorState,
   CartoonSceneSpec,
   CartoonStoryProject,
+  CartoonTimeOfDay,
   CartoonWeatherType,
   VideoAspectRatio,
   VideoResolution,
@@ -225,7 +226,8 @@ function drawCartoonSceneBackdrop(
   groundY: number,
   t: number,
   parallaxOffset: number,
-  sceneTitle: string
+  sceneTitle: string,
+  timeOfDay: CartoonTimeOfDay = 'day'
 ) {
   const ink = '#1e1b2e';
 
@@ -266,6 +268,17 @@ function drawCartoonSceneBackdrop(
   }
   ctx.fillStyle = skyGrad;
   ctx.fillRect(0, 0, w, groundY);
+
+  if (timeOfDay === 'dawn' && bg !== 'night' && bg !== 'space') {
+    ctx.fillStyle = 'rgba(251, 146, 60, 0.24)';
+    ctx.fillRect(0, 0, w, groundY);
+  } else if (timeOfDay === 'golden-hour' && bg !== 'night' && bg !== 'space') {
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.28)';
+    ctx.fillRect(0, 0, w, groundY);
+  } else if (timeOfDay === 'night' && bg !== 'night' && bg !== 'space') {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+    ctx.fillRect(0, 0, w, groundY);
+  }
 
   // Indoor architectural scenes
   if (bg === 'courtroom' || bg === 'darbar' || bg === 'school') {
@@ -427,11 +440,12 @@ function drawCartoonSceneBackdrop(
       }
     }
   } else {
-    ctx.fillStyle = bg === 'night' || bg === 'space' ? '#1e293b' : '#4ade80';
+    ctx.fillStyle = bg === 'night' || bg === 'space' ? '#1e293b' : bg === 'mountain' ? '#334155' : '#4ade80';
     ctx.beginPath();
     ctx.moveTo(0, groundY);
     for (let x = 0; x <= w + 40; x += 40) {
-      const y = groundY - 58 - Math.sin((x - parallaxOffset * 0.4) * 0.011) * 34;
+      const peakAmp = bg === 'mountain' ? 88 : 34;
+      const y = groundY - (bg === 'mountain' ? 92 : 58) - Math.abs(Math.sin((x - parallaxOffset * 0.4) * 0.011)) * peakAmp;
       ctx.lineTo(x, y);
     }
     ctx.lineTo(w, groundY);
@@ -460,7 +474,7 @@ function drawCartoonSceneBackdrop(
     ctx.strokeRect(houseX + 32, groundY - 46, 24, 46);
   }
 
-  if (bg === 'forest' || bg === 'village' || bg === 'river') {
+  if (bg === 'forest' || bg === 'village' || bg === 'river' || bg === 'mountain') {
     const treePositions = [0.08, 0.88];
     treePositions.forEach((ratio, idx) => {
       const tx = w * ratio + parallaxOffset * 0.7;
@@ -681,6 +695,7 @@ function drawArticulatedCartoonCharacter(
   let squashY = 1;
   let torsoLean = 0;
   let bobY = Math.sin(t * 2.8) * 2;
+  let sitDropY = 0;
 
   if (action === 'walk') {
     legSwing = Math.sin(stridePhase) * 0.55;
@@ -694,6 +709,12 @@ function drawArticulatedCartoonCharacter(
     armSwingRight = Math.sin(stridePhase) * 0.85;
     bobY = -Math.abs(Math.sin(stridePhase)) * 9;
     torsoLean = 0.16;
+  } else if (action === 'sit') {
+    sitDropY = 20;
+    bobY = Math.sin(t * 2.2) * 1.4;
+    legSwing = -1.25;
+    armSwingLeft = 0.25 + Math.sin(t * 2.4) * 0.08;
+    armSwingRight = -0.25 - Math.sin(t * 2.4) * 0.08;
   } else if (action === 'jump') {
     const jWave = Math.sin(t * 3.8);
     const height = Math.max(0, jWave);
@@ -750,8 +771,8 @@ function drawArticulatedCartoonCharacter(
     }
   }
 
-  // Apply facing, scale, squash/stretch, jump, and torso lean
-  ctx.translate(0, jumpArcY + bobY);
+  // Apply facing, scale, squash/stretch, jump, sit drop, and torso lean
+  ctx.translate(0, jumpArcY + bobY + sitDropY);
   ctx.scale(actorState.facing * charScale * squashX, charScale * squashY);
   ctx.rotate(torsoLean);
 
@@ -772,9 +793,19 @@ function drawArticulatedCartoonCharacter(
   const headR = char.species === 'elephant' ? 30 : char.species === 'lion' ? 29 : 26;
   const headY = -124;
 
+  // Seated stool/cushion prop when sitting
+  if (action === 'sit') {
+    ctx.fillStyle = '#78350f';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.2;
+    drawRoundedRect(ctx, -torsoW * 0.95, hipY - 4, torsoW * 1.9, 26, 6);
+    ctx.fill();
+    ctx.stroke();
+  }
+
   // LEGS (articulated at hips)
   [-1, 1].forEach((legSide, idx) => {
-    const angle = idx === 0 ? legSwing : -legSwing;
+    const angle = action === 'sit' ? legSwing : idx === 0 ? legSwing : -legSwing;
     ctx.save();
     ctx.translate(legSide * (torsoW * 0.42), hipY);
     ctx.rotate(angle);
@@ -881,6 +912,50 @@ function drawArticulatedCartoonCharacter(
     ctx.ellipse(headR + 6, 2, 16, 24 + earFlap * 0.3, 0.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+  } else if (char.species === 'dog') {
+    const earFlop = Math.sin(t * 6) * 0.12;
+    ctx.fillStyle = char.hairColor;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(-headR + 2, 6, 9, 17, -0.25 + earFlop, 0, Math.PI * 2);
+    ctx.ellipse(headR - 2, 6, 9, 17, 0.25 - earFlop, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  } else if (char.species === 'bird') {
+    const crestBob = Math.sin(t * 5) * 3;
+    ctx.fillStyle = char.hairColor;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.moveTo(-6, -headR + 2);
+    ctx.lineTo(0, -headR - 14 + crestBob);
+    ctx.lineTo(8, -headR + 2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (char.species === 'monkey') {
+    ctx.fillStyle = char.shirtColor;
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2.2;
+    [-headR - 4, headR + 4].forEach((ex) => {
+      ctx.beginPath();
+      ctx.arc(ex, 0, 10, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    });
+  } else if (char.species === 'deer') {
+    ctx.strokeStyle = '#fef3c7';
+    ctx.lineWidth = 3.2;
+    ctx.lineCap = 'round';
+    [-1, 1].forEach((s) => {
+      ctx.beginPath();
+      ctx.moveTo(s * 10, -headR + 4);
+      ctx.lineTo(s * 20, -headR - 18);
+      ctx.moveTo(s * 15, -headR - 8);
+      ctx.lineTo(s * 24, -headR - 10);
+      ctx.stroke();
+    });
   }
 
   // Head Shape
@@ -982,7 +1057,7 @@ function drawArticulatedCartoonCharacter(
   const mouthAperture = computeMouthAperture(t, dialogue, sceneProgress, isSpeaker, liveAudioLevel);
   drawFacialExpression(ctx, expression, mouthAperture, isBlink, headR, t);
 
-  // Elephant Trunk
+  // Elephant Trunk / Bird Beak / Dog Nose
   if (char.species === 'elephant') {
     const trunkCurl = Math.sin(t * 4) * 5;
     ctx.strokeStyle = ink;
@@ -995,6 +1070,22 @@ function drawArticulatedCartoonCharacter(
     ctx.strokeStyle = '#94a3b8';
     ctx.lineWidth = 5;
     ctx.stroke();
+  } else if (char.species === 'bird') {
+    ctx.fillStyle = '#f59e0b';
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(6, 2);
+    ctx.lineTo(headR + 10, 7);
+    ctx.lineTo(6, 12);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (char.species === 'dog') {
+    ctx.fillStyle = '#14111f';
+    ctx.beginPath();
+    ctx.ellipse(8, 3, 5.5, 3.8, 0, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // Accessories: Glasses / Mustache
@@ -1097,7 +1188,8 @@ function renderSingleCartoonScene(
     groundY,
     t,
     camX * 0.5,
-    scene.title
+    scene.title,
+    scene.timeOfDay ?? 'day'
   );
 
   drawWeatherParticles(ctx, scene.weather, w, h, t);

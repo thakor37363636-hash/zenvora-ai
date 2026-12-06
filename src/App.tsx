@@ -53,6 +53,8 @@ import type {
   AgentRun,
   AppBuilderProject,
   AutonomousTask,
+  CartoonRenderEngine,
+  CartoonStoryProject,
   ChatMessage,
   Conversation,
   GeminiTestResult,
@@ -148,6 +150,13 @@ export default function App() {
   const [openVoiceOnChat, setOpenVoiceOnChat] = useState(false);
   const [chatDraftPrompt, setChatDraftPrompt] = useState<string | null>(null);
   const [autoFlowVideoPackage, setAutoFlowVideoPackage] = useState<VideoPromptPackage | null>(null);
+  const [autoFlowCartoonProject, setAutoFlowCartoonProject] = useState<CartoonStoryProject | null>(null);
+  const [pendingCartoonRequest, setPendingCartoonRequest] = useState<{
+    storyPrompt: string;
+    language: LanguageCode;
+    renderEngine?: CartoonRenderEngine;
+    autoGenerate?: boolean;
+  } | null>(null);
   const [autoFlowBuilderProject, setAutoFlowBuilderProject] = useState<AppBuilderProject | null>(null);
 
   const [authReady, setAuthReady] = useState(false);
@@ -2229,6 +2238,11 @@ export default function App() {
                   setActiveTab('prompts');
                   window.scrollTo({ top: 0, behavior: 'auto' });
                 }}
+                onOpenCartoonFromAutoFlow={(cartoonProj) => {
+                  setAutoFlowCartoonProject(cartoonProj);
+                  setActiveTab('prompts');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
                 onOpenProjectFromAutoFlow={(proj) => {
                   setAutoFlowBuilderProject(proj);
                   setActiveTab('builder');
@@ -2245,6 +2259,10 @@ export default function App() {
                 onCopied={() => showToast(t.feedback.copied)}
                 initialPromptPackage={autoFlowVideoPackage}
                 onConsumeInitialPackage={() => setAutoFlowVideoPackage(null)}
+                initialCartoonProject={autoFlowCartoonProject}
+                onConsumeInitialCartoonProject={() => setAutoFlowCartoonProject(null)}
+                initialCartoonRequest={pendingCartoonRequest}
+                onConsumeInitialCartoonRequest={() => setPendingCartoonRequest(null)}
               />
             )}
 
@@ -2299,6 +2317,16 @@ export default function App() {
                 onConsumeInitialVoiceOpen={() => setOpenVoiceOnChat(false)}
                 initialDraftPrompt={chatDraftPrompt}
                 onConsumeInitialDraftPrompt={() => setChatDraftPrompt(null)}
+                onOpenCartoonFromPrompt={(storyPrompt, msgLang) => {
+                  setPendingCartoonRequest({
+                    storyPrompt,
+                    language: msgLang,
+                    renderEngine: '3d-pbr',
+                    autoGenerate: true,
+                  });
+                  setActiveTab('prompts');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
               />
             )}
 

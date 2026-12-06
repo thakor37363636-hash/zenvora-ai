@@ -18,6 +18,7 @@ import type { TranslationBundle } from '../i18n/translations.ts';
 import type {
   AgentId,
   AppBuilderProject,
+  CartoonStoryProject,
   Conversation,
   GeminiTestResult,
   LanguageCode,
@@ -48,6 +49,7 @@ interface HomeDashboardProps {
   onOpenVideoStudio?: () => void;
   onOpenVoiceChat?: () => void;
   onOpenVideoFromAutoFlow?: (pkg: VideoPromptPackage) => void;
+  onOpenCartoonFromAutoFlow?: (project: CartoonStoryProject) => void;
   onOpenProjectFromAutoFlow?: (project: AppBuilderProject) => void;
 }
 
@@ -80,6 +82,7 @@ export function HomeDashboard({
   onOpenVideoStudio,
   onOpenVoiceChat,
   onOpenVideoFromAutoFlow,
+  onOpenCartoonFromAutoFlow,
   onOpenProjectFromAutoFlow,
 }: HomeDashboardProps) {
   const [quickPrompt, setQuickPrompt] = useState('');
@@ -266,6 +269,7 @@ export function HomeDashboard({
         <AutoFlowQuickRunner
           language={language}
           onOpenVideoInStudio={onOpenVideoFromAutoFlow}
+          onOpenCartoonInStudio={onOpenCartoonFromAutoFlow}
           onOpenProjectInBuilder={onOpenProjectFromAutoFlow}
         />
       )}
