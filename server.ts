@@ -4,7 +4,9 @@ import http from 'node:http';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import type { Request, Response } from 'express';
+import type { Request, Response } from 'express'; 
+import { createCartoonWorkerRouter } from './src/routes/cartoonWorker';
+
 import {
   appendTaskAuditEntry,
   checkDatabaseAndRagHealth,
@@ -6938,7 +6940,9 @@ export class ErrorOverlay {}
     });
   } else if (IS_PROD) {
     const distDir = path.resolve(process.cwd(), 'dist');
-    app.use(express.static(distDir));
+    app.use(express.static(distDir)); 
+    app.use(createCartoonWorkerRouter());
+    
     app.get('/{*path}', (_req: Request, res: Response) => {
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
