@@ -76,6 +76,9 @@ import type {
   WorkspaceBudgetConfig,
   WorkspaceUsageSummary,
   ZenvoraEvolutionAudit,
+  NextGenExecutionRequest,
+  NextGenExecutionResponse,
+  NextGenModelDescriptor,
 } from '../shared/types.ts';
 
 function getActiveLanguage(): LanguageCode {
@@ -1512,6 +1515,18 @@ export const api = {
       workerStatus: WanWorkerConfigStatus;
       workspaceId: string;
     }>('/api/cartoon-studio/render-wan-scenes', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getNextGenCatalog: () =>
+    apiFetch<{
+      ok: boolean;
+      models: NextGenModelDescriptor[];
+    }>('/api/next-gen/catalog'),
+
+  executeNextGenTask: (payload: NextGenExecutionRequest) =>
+    apiFetch<NextGenExecutionResponse>('/api/next-gen/execute', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

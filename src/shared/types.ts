@@ -1899,3 +1899,117 @@ export interface AppBuilderProjectSummary {
   createdAt: string;
   updatedAt: string;
 }
+
+export type NextGenModelId =
+  | 'gemini-4-carbon'
+  | 'gemini-4-neon'
+  | 'gemini-4-hydrogen'
+  | 'gemini-4-live'
+  | 'gpt-6.2-astra'
+  | 'gpt-6.2-sol'
+  | 'claude-fable-5.2'
+  | 'amazon-ergo-1.1t'
+  | 'qwen4-35b-a3b'
+  | 'computer-use-agent'
+  | 'multi-agent-swarm'
+  | 'gaming-ai-agent';
+
+export interface NextGenModelDescriptor {
+  id: NextGenModelId;
+  name: string;
+  category: 'gemini' | 'openai' | 'claude' | 'open-weights' | 'agent' | 'gaming';
+  badge: string;
+  provider: string;
+  descriptionGu: string;
+  descriptionHi: string;
+  descriptionEn: string;
+  actionLabelGu: string;
+  actionLabelEn: string;
+  samplePromptGu: string;
+  samplePromptEn: string;
+  capabilities: string[];
+}
+
+export interface NextGenExecutionRequest {
+  modelId: NextGenModelId;
+  prompt: string;
+  language?: LanguageCode;
+  taskType?: string;
+  targetUrl?: string;
+  desktopPlatform?: 'mac' | 'windows' | 'all';
+  useGemini?: boolean;
+  gameType?: 'free_fire' | 'pubg';
+  gameMode?: 'autonomous_play' | 'tactical_copilot' | 'auto_loot_zone' | 'aim_assist';
+}
+
+export interface NextGenExecutionStep {
+  step: string;
+  status: 'pending' | 'in_progress' | 'completed' | 'failed';
+  detail?: string;
+  timestamp: string;
+}
+
+export interface NextGenExecutionResponse {
+  ok: boolean;
+  modelId: NextGenModelId;
+  modelName: string;
+  output: string;
+  steps: NextGenExecutionStep[];
+  durationMs: number;
+  costUsd: number;
+  engineUsed: string;
+  desktopZipUrl?: string;
+  downloadFilename?: string;
+  screenshotUrl?: string;
+  gamingSimulation?: GameBotSimulationReport;
+  error?: string;
+}
+
+export type GameBotType = 'free_fire' | 'pubg';
+
+export type GameBotMode =
+  | 'autonomous_play'
+  | 'tactical_copilot'
+  | 'auto_loot_zone'
+  | 'aim_assist';
+
+export interface GameBotConfig {
+  game: GameBotType;
+  mode: GameBotMode;
+  emulatorType: 'bluestacks' | 'ldplayer' | 'gameloop' | 'direct_screen';
+  adbHost: string;
+  adbPort: number;
+  sensitivity: number;
+  autoHealThreshold: number;
+  recoilCompensation: boolean;
+  safeZonePriority: boolean;
+}
+
+export interface GameBotActionTelemetry {
+  actionType: 'move' | 'fire' | 'aim' | 'reload' | 'heal' | 'loot' | 'rotate_zone';
+  targetCoordinates?: { x: number; y: number };
+  detectedEntities?: Array<{ type: 'enemy' | 'loot' | 'vehicle' | 'cover'; confidence: number; distanceMeters: number }>;
+  healthPercentage: number;
+  currentZone: 'safe' | 'warning' | 'danger';
+  killCount: number;
+  timestamp: string;
+  commandExecuted: string;
+}
+
+export interface GameBotSimulationReport {
+  ok: boolean;
+  game: GameBotType;
+  gameName: string;
+  mode: GameBotMode;
+  matchDurationSeconds: number;
+  kills: number;
+  damageDealt: number;
+  survivalRank: number;
+  matchOutcome: 'Booyah!' | 'Winner Winner Chicken Dinner!' | 'Top 3 Finisher' | 'Defeated in Combat';
+  tacticalLog: string[];
+  telemetry: GameBotActionTelemetry[];
+  macroScriptAdb: string;
+  keymapJson: string;
+}
+
+

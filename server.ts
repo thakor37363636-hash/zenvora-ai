@@ -5,7 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { Request, Response } from 'express'; 
-import { createCartoonWorkerRouter } from './src/routes/cartoonWorker';
+import { createCartoonWorkerRouter } from './src/routes/cartoonWorker.ts';
 
 import {
   appendTaskAuditEntry,
@@ -7088,7 +7088,11 @@ export class ErrorOverlay {}
     app.use(express.static(distDir)); 
     app.use(createCartoonWorkerRouter());
     
-    app.get('/{*path}', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api')) {
+        res.status(404).json({ ok: false, error: 'API endpoint not found.' });
+        return;
+      }
       const indexFile = path.join(distDir, 'index.html');
       if (fs.existsSync(indexFile)) {
         res.sendFile(indexFile);

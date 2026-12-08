@@ -4509,6 +4509,27 @@ export function deleteCartoonProject(id: string, workspaceId = 'default'): boole
   return (info?.changes ?? 0) > 0;
 }
 
+function ensureMultimodalAndAgenticMemory(workspaceId = 'default') {
+  const memId = 'mem_multimodal_agentic_core';
+  try {
+    const existing = getMemory(memId, workspaceId);
+    if (!existing) {
+      createMemory({
+        id: memId,
+        workspaceId,
+        category: 'fact',
+        title: 'Multimodal AI & Agentic AI Integration Core',
+        content: 'Zenvora AI fully integrates Multimodal AI (vision, audio, text, documents) and Agentic AI (autonomous multi-step planning, task execution, self-healing loop, and specialist agent dispatch) across all workflows, including video-based dialogue, BGM, sound effects generation, and autonomous browser/task agents.',
+        language: 'en',
+        importance: 5,
+      });
+    }
+  } catch {
+    // ignore if table not ready yet
+  }
+}
+ensureMultimodalAndAgenticMemory('default');
+
 
 
 

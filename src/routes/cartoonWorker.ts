@@ -1,4 +1,5 @@
-import { Router, Request, Response } from "express";
+import express from "express";
+import type { Request, Response } from "express";
 import { spawn } from "child_process";
 import fs from "fs/promises";
 import path from "path";
@@ -97,8 +98,8 @@ async function runLocalWorkerJob(job: CartoonJobRecord): Promise<void> {
   job.updatedAt = new Date().toISOString();
 }
 
-export function createCartoonWorkerRouter(): Router {
-  const router = Router();
+export function createCartoonWorkerRouter(): express.Router {
+  const router = express.Router();
 
   router.post("/api/cartoon-jobs", async (req: Request, res: Response) => {
     const body = (req.body || {}) as CartoonJobRequest;

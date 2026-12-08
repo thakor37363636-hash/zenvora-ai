@@ -2233,6 +2233,10 @@ export default function App() {
                   setOpenVoiceOnChat(true);
                   setActiveTab('chat');
                 }}
+                onOpenAppBuilder={() => {
+                  setActiveTab('builder');
+                  window.scrollTo({ top: 0, behavior: 'auto' });
+                }}
                 onOpenVideoFromAutoFlow={(pkg) => {
                   setAutoFlowVideoPackage(pkg);
                   setActiveTab('prompts');

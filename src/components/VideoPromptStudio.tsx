@@ -504,6 +504,15 @@ export function VideoPromptStudio({
   const [musicVolume, setMusicVolume] = useState<number>(0.45);
   const [preferGeminiTts, setPreferGeminiTts] = useState<boolean>(true);
   const [speechStatusText, setSpeechStatusText] = useState<string | null>(null);
+  const [imageFailedOrTimedOut, setImageFailedOrTimedOut] = useState<boolean>(false);
+
+  useEffect(() => {
+    setImageFailedOrTimedOut(false);
+    const timer = setTimeout(() => {
+      setImageFailedOrTimedOut(true);
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [activeSceneIndex, project.scenes[activeSceneIndex]?.aiImageUrl]);
 
   // Export State (MediaRecorder real-time rendering + Host FFmpeg H.264 MP4)
   const supportedCodecs = useMemo(() => detectSupportedRecordingCodecs(), []);
@@ -2686,20 +2695,20 @@ export function VideoPromptStudio({
                       </div>
 
                       <div className="relative overflow-hidden rounded-lg border border-slate-800 bg-[#020505] aspect-video flex items-center justify-center">
-                        {activeScene.aiImageUrl ? (
+                        {activeScene.aiImageUrl && !imageFailedOrTimedOut ? (
                           <img
                             src={activeScene.aiImageUrl}
                             alt={activeScene.title}
                             referrerPolicy="no-referrer"
-                            onError={(e) => {
-                              (e.currentTarget as HTMLElement).style.display = 'none';
-                            }}
+                            onLoad={() => setImageFailedOrTimedOut(false)}
+                            onError={() => setImageFailedOrTimedOut(true)}
                             className="h-full w-full object-cover"
                           />
                         ) : (
-                          <div className="flex flex-col items-center justify-center gap-2 p-4 text-center text-slate-400 text-xs">
-                            <Sparkles className="h-6 w-6 text-emerald-400 animate-pulse" />
-                            <span>Generating AI 3D cartoon art for Scene {activeSceneIndex + 1}...</span>
+                          <div className="flex flex-col items-center justify-center gap-2 p-4 text-center text-emerald-300 text-xs bg-gradient-to-br from-emerald-950/40 to-[#030706]">
+                            <Box className="h-6 w-6 text-emerald-400 animate-bounce" />
+                            <span className="font-semibold">Built-In Three.js 3D PBR Scene Active</span>
+                            <span className="text-[10px] text-slate-400">Scene {activeSceneIndex + 1}: {activeScene.title}</span>
                           </div>
                         )}
                       </div>

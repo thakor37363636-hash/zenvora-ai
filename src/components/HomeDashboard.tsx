@@ -5,6 +5,8 @@ import {
   Clapperboard,
   Cloud,
   Database,
+  Eye,
+  Globe,
   Mic,
   Play,
   RefreshCw,
@@ -12,6 +14,7 @@ import {
   Sparkles,
   Terminal,
   XCircle,
+  Gamepad2,
 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import type { TranslationBundle } from '../i18n/translations.ts';
@@ -29,6 +32,8 @@ import { AGENT_VISUALS, SPECIALIST_AGENTS } from './AgentMeta.ts';
 import { AutoFlowQuickRunner } from './AutoFlowPanel.tsx';
 import { GlassCard3D } from './GlassCard3D.tsx';
 import { HolographicOrb3D } from './HolographicOrb3D.tsx';
+import { NextGenAiSuite } from './NextGenAiSuite.tsx';
+import { GamingBotStudioModal } from './GamingBotStudioModal.tsx';
 
 interface HomeDashboardProps {
   t: TranslationBundle;
@@ -48,6 +53,7 @@ interface HomeDashboardProps {
   onOpenSetup: () => void;
   onOpenVideoStudio?: () => void;
   onOpenVoiceChat?: () => void;
+  onOpenAppBuilder?: (prompt?: string) => void;
   onOpenVideoFromAutoFlow?: (pkg: VideoPromptPackage) => void;
   onOpenCartoonFromAutoFlow?: (project: CartoonStoryProject) => void;
   onOpenProjectFromAutoFlow?: (project: AppBuilderProject) => void;
@@ -81,12 +87,14 @@ export function HomeDashboard({
   onOpenSetup,
   onOpenVideoStudio,
   onOpenVoiceChat,
+  onOpenAppBuilder,
   onOpenVideoFromAutoFlow,
   onOpenCartoonFromAutoFlow,
   onOpenProjectFromAutoFlow,
 }: HomeDashboardProps) {
   const [quickPrompt, setQuickPrompt] = useState('');
   const [showAllAgents, setShowAllAgents] = useState(true);
+  const [gamingModalOpen, setGamingModalOpen] = useState(false);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
@@ -263,6 +271,144 @@ export function HomeDashboard({
           </div>
         </div>
       </section>
+
+      {/* Dedicated Super AI Technology Launchers: Agentic AI, Multimodal AI, and Autonomous Gaming Bot */}
+      <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <GlassCard3D
+          as="button"
+          type="button"
+          tone="emerald"
+          glowHex="#10B981"
+          onClick={() => onOpenAgent('browser')}
+          className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-emerald-500/40 bg-gradient-to-br from-[#061410] via-[#030A08] to-[#020505] p-5 text-left shadow-[0_12px_32px_-16px_rgba(16,185,129,0.35)] transition-all hover:border-emerald-400 hover:shadow-[0_16px_40px_-14px_rgba(16,185,129,0.5)]"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2 rounded-xl bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5 text-xs font-bold text-emerald-300">
+                <Globe className="h-4 w-4 text-emerald-400" />
+                <span>Agentic AI • ઓટોનમસ બ્રાઉઝર</span>
+              </div>
+              <span className="flex h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            </div>
+            <h3 className="text-base font-bold text-white group-hover:text-emerald-300 transition-colors">
+              {language === 'gu'
+                ? 'Autonomous Browser Agent (વેબસાઇટ ઓટોમેશન)'
+                : language === 'hi'
+                ? 'Autonomous Browser Agent (वेबसाइट ऑटोमेशन)'
+                : 'Autonomous Browser Agent (Live Web Automation)'}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {language === 'gu'
+                ? 'AI પોતે Chromium બ્રાઉઝર ખોલે છે, વેબસાઇટ વાંચે છે, માહિતી શોધે છે અને સ્ટેપ-બાય-સ્ટેપ કાર્યો પૂર્ણ કરે છે.'
+                : language === 'hi'
+                ? 'AI खुद ब्राउज़र खोलता है, वेबसाइट पढ़ता है, जानकारी खोजता है और कार्य पूरा करता है।'
+                : 'Opens live Chromium browser, extracts content, navigates pages, and automates multi-step tasks.'}
+            </p>
+          </div>
+          <div className="mt-4 flex items-center justify-between pt-3 border-t border-emerald-500/20 text-xs font-semibold text-emerald-400">
+            <span>{language === 'gu' ? 'બ્રાઉઝર એજન્ટ શરૂ કરો' : language === 'hi' ? 'ब्राउज़र एजेंट शुरू करें' : 'Launch Browser Agent'}</span>
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+          </div>
+        </GlassCard3D>
+
+        <GlassCard3D
+          as="button"
+          type="button"
+          tone="emerald"
+          glowHex="#34D399"
+          onClick={() => {
+            if (onOpenVoiceChat) {
+              onOpenVoiceChat();
+            } else {
+              onOpenAgent('master');
+            }
+          }}
+          className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-teal-500/40 bg-gradient-to-br from-[#051515] via-[#030A0A] to-[#020505] p-5 text-left shadow-[0_12px_32px_-16px_rgba(20,184,166,0.35)] transition-all hover:border-teal-400 hover:shadow-[0_16px_40px_-14px_rgba(20,184,166,0.5)]"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2 rounded-xl bg-teal-500/15 border border-teal-500/30 px-3 py-1.5 text-xs font-bold text-teal-300">
+                <Eye className="h-4 w-4 text-teal-400" />
+                <span>Multimodal AI • વિઝન & વૉઇસ</span>
+              </div>
+              <span className="flex h-2 w-2 rounded-full bg-teal-400 animate-pulse" />
+            </div>
+            <h3 className="text-base font-bold text-white group-hover:text-teal-300 transition-colors">
+              {language === 'gu'
+                ? 'Multimodal Intelligence (ઈમેજ, ઓડિયો & વિઝન)'
+                : language === 'hi'
+                ? 'Multimodal Intelligence (इमेज, ऑडियो & विज़न)'
+                : 'Multimodal Intelligence (Vision, Audio & Voice)'}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {language === 'gu'
+                ? 'માત્ર ટેક્સ્ટ જ નહીં — ફોટો અપલોડ કરો, અવાજથી વાતચીત કરો અને રીઅલ-ટાઇમ ડોક્યુમેન્ટ વિશ્લેષણ મેળવો.'
+                : language === 'hi'
+                ? 'सिर्फ टेक्स्ट नहीं — फोटो अपलोड करें, आवाज से बात करें और रियल-टाइम डॉक्यूमेंट विश्लेषण प्राप्त करें।'
+                : 'Beyond text: upload photos, inspect UI, converse via voice, and extract multimodal insights.'}
+            </p>
+          </div>
+          <div className="mt-4 flex items-center justify-between pt-3 border-t border-teal-500/20 text-xs font-semibold text-teal-400">
+            <span>{language === 'gu' ? 'વિઝન & વૉઇસ શરૂ કરો' : language === 'hi' ? 'विज़न & आवाज़ शुरू करें' : 'Open Multimodal Voice & Vision'}</span>
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+          </div>
+        </GlassCard3D>
+
+        {/* 3rd Card: Autonomous Gaming Bot (Free Fire & PUBG Mobile) */}
+        <GlassCard3D
+          as="button"
+          type="button"
+          tone="emerald"
+          glowHex="#F97316"
+          onClick={() => setGamingModalOpen(true)}
+          className="group relative flex flex-col justify-between overflow-hidden rounded-2xl border border-orange-500/40 bg-gradient-to-br from-[#170a04] via-[#0c0502] to-[#040201] p-5 text-left shadow-[0_12px_32px_-16px_rgba(249,115,22,0.35)] transition-all hover:border-orange-400 hover:shadow-[0_16px_40px_-14px_rgba(249,115,22,0.5)]"
+        >
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <div className="inline-flex items-center gap-2 rounded-xl bg-orange-500/20 border border-orange-500/40 px-3 py-1.5 text-xs font-bold text-orange-300">
+                <Gamepad2 className="h-4 w-4 text-orange-400" />
+                <span>Gaming AI • Free Fire & PUBG</span>
+              </div>
+              <span className="flex h-2 w-2 rounded-full bg-orange-400 animate-pulse" />
+            </div>
+            <h3 className="text-base font-bold text-white group-hover:text-orange-300 transition-colors">
+              {language === 'gu'
+                ? 'Autonomous Game Bot (આપમેળે ગેમ રમે છે)'
+                : language === 'hi'
+                ? 'Autonomous Game Bot (खुद गेम खेलता है)'
+                : 'Autonomous Gaming Bot (Auto Free Fire & PUBG)'}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-300">
+              {language === 'gu'
+                ? 'AI કમ્પ્યુટર વિઝનથી સ્ક્રીન જોઈને એનિમી ટ્રેક કરે છે, સેફ ઝોનમાં પહોંચે છે અને આપમેળે ફાયરિંગ કરે છે.'
+                : language === 'hi'
+                ? 'AI स्क्रीन देखकर दुश्मन ट्रैक करता है, सेफ ज़ोन में जाता है और खुद फायरिंग करता है।'
+                : 'Computer vision screen perception, enemy tracking, auto-loot, and BlueStacks ADB emulator controller.'}
+            </p>
+          </div>
+          <div className="mt-4 flex items-center justify-between pt-3 border-t border-orange-500/25 text-xs font-semibold text-orange-400">
+            <span>{language === 'gu' ? 'ગેમિંગ બોટ ખોલો' : language === 'hi' ? 'गेमिंग बॉट खोलें' : 'Open Gaming Bot Studio'}</span>
+            <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-1" />
+          </div>
+        </GlassCard3D>
+      </section>
+
+      {/* Autonomous Gaming Bot Studio Modal */}
+      <GamingBotStudioModal
+        isOpen={gamingModalOpen}
+        onClose={() => setGamingModalOpen(false)}
+        language={language}
+        onSendToChat={onLaunchPrompt}
+      />
+
+      {/* Next-Gen AI Models & Multi-Agent Swarm Interactive Suite */}
+      <NextGenAiSuite
+        language={language}
+        onSendToChat={onLaunchPrompt}
+        onOpenVoiceChat={onOpenVoiceChat}
+        onOpenAppBuilder={onOpenAppBuilder}
+        onOpenAgent={onOpenAgent}
+      />
 
       {/* Auto Flow Quick-Run Pipeline (One-Prompt Generation + Export) */}
       {onOpenVideoFromAutoFlow && onOpenProjectFromAutoFlow && (
